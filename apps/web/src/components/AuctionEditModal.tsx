@@ -14,6 +14,7 @@ export default function AuctionEditModal({ auction, group, onSaved, onCancel }: 
   const [form, setForm] = useState<any>({
     winner: auction.winner_membership ?? '',
     discount: String(toRupees(auction.discount_bid)),
+    dividend: String(toRupees(auction.dividend)),
     auctionDate: auction.auction_date ?? '',
     notes: auction.notes ?? '',
   })
@@ -39,7 +40,8 @@ export default function AuctionEditModal({ auction, group, onSaved, onCancel }: 
   const eligible = (tickets.data ?? []).filter((ticket: any) =>
     ticket.status === 'ACTIVE' || ticket.id === auction.winner_membership)
   const discount = toPaise(form.discount)
-  const financialInputsChanged = (form.winner || null) !== auction.winner_membership || discount !== Number(auction.discount_bid)
+  const dividend = toPaise(form.dividend)
+  const financialInputsChanged = (form.winner || null) !== auction.winner_membership || discount !== Number(auction.discount_bid) || dividend !== Number(auction.dividend)
   const ticketCount = Number(group.member_count) || 0
   const commissionConfigured = group.commission_pct != null && ticketCount > 0
   const calc = auctionCalc({
@@ -51,9 +53,6 @@ export default function AuctionEditModal({ auction, group, onSaved, onCancel }: 
   const commission = financialInputsChanged
     ? (form.winner ? calc.commission : 0)
     : Number(auction.commission)
-  const dividend = financialInputsChanged
-    ? (form.winner ? calc.dividendPerTicket : 0)
-    : Number(auction.dividend)
   const prize = financialInputsChanged
     ? (form.winner ? calc.prizeAmount : null)
     : auction.prize_amount
@@ -63,7 +62,8 @@ export default function AuctionEditModal({ auction, group, onSaved, onCancel }: 
   const valid = tickets.data && auctionBids.data && discount >= 0 && discount <= group.chit_value &&
     (!financialInputsChanged || commissionConfigured) &&
     (form.winner || (discount === 0 && commission === 0 && dividend === 0 && prize == null && bidList.length === 0)) &&
-    bidList.every(bid => bid.bid <= group.chit_value)
+    bidList.every(bid => bid.bid <= group.chit_value) &&
+    (form.winner ? dividend <= group.gross_installment : dividend === 0)
 
   const save = () => {
     setError('')
@@ -100,7 +100,7 @@ export default function AuctionEditModal({ auction, group, onSaved, onCancel }: 
   return <>
     <Modal title={`Edit auction · ${group.series}`} wide onClose={() => { if (!busy && !confirmSummary) onCancel() }}>
       <div className="form">
-        <p className="muted small">Month: {auction.month_label}. Winner, bids, and financial amounts are locked after a payout or collection. Date and notes remain editable.</p>
+        <p className="muted small">Month: {auction.month_label}. Historical auction details can be corrected. Installments with recorded payments keep their saved amounts; unpaid installments are updated from the corrected dividend.</p>
         {(tickets.error || auctionBids.error) && <ErrorMessage>{tickets.error || auctionBids.error}</ErrorMessage>}
         <Loading show={tickets.loading || auctionBids.loading} />
         {tickets.data && auctionBids.data && <>
@@ -109,7 +109,7 @@ export default function AuctionEditModal({ auction, group, onSaved, onCancel }: 
               options={eligible.map((ticket: any) => [ticket.id, `#${ticket.ticket_no} ${ticket.customers?.name ?? ''}`])} />
             <Field label="Auction date" name="auctionDate" values={form} setValues={setForm} type="date" />
             <Field label="Winning bid / discount (₹)" name="discount" values={form} setValues={setForm} type="number" min={0} />
-            <label><span>Dividend per ticket</span><input value={rupees(dividend)} readOnly /></label>
+            <Field label="Dividend per ticket (₹)" name="dividend" values={form} setValues={setForm} type="number" min={0} max={toRupees(group.gross_installment)} step="0.01" />
             <label><span>Foreman commission</span><input value={rupees(commission)} readOnly /></label>
             <label><span>Prize amount</span><input value={prize == null ? '—' : rupees(prize)} readOnly /></label>
           </div>
