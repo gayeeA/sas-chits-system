@@ -23,7 +23,7 @@ import {
   toRupees,
   todayISO,
 } from "../chit";
-import { receiptImageSavedLocation, RECEIPT_SELECT, saveReceiptImageToDevice, shareReceiptImageToWhatsApp } from "../receipts";
+import { receiptAdjustmentParts, receiptImageSavedLocation, RECEIPT_SELECT, saveReceiptImageToDevice, shareReceiptImageToWhatsApp } from "../receipts";
 import { ScreenProps } from "../navigation";
 import { styles as st } from "../styles";
 import ReceiptShareCard from "../ReceiptShareCard";
@@ -42,6 +42,13 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
   const [receiptAction, setReceiptAction] = useState<{ receipt: any; mode: 'edit' | 'delete' } | null>(null);
   const [correctionAmount, setCorrectionAmount] = useState('');
   const [correctionReason, setCorrectionReason] = useState('');
+  const [editAdjustments, setEditAdjustments] = useState({
+    futureArrears: '',
+    futureInterest: '',
+    futurePenalty: '',
+    bpAdjustment: '',
+    agentCommissionAdjustment: '',
+  });
   const [correcting, setCorrecting] = useState(false);
   const imageRef = useRef<ViewShotRef>(null);
   const downloadImageRef = useRef<ViewShotRef>(null);
@@ -71,7 +78,7 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
         .eq("id", data.user.id)
         .single();
       setCanUpdateCheque(["owner", "manager"].includes(profile?.role));
-      setCanManageReceipts(profile?.role === 'owner');
+      setCanManageReceipts(["owner", "manager"].includes(profile?.role));
     });
   }, [load]);
 
@@ -202,8 +209,17 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
   };
 
   const openReceiptAction = (receipt: any, mode: 'edit' | 'delete') => {
+    const legacy = receipt.legacy_receipt_sources?.[0];
+    const toInput = (v: any) => (Number(v) > 0 ? String(toRupees(Number(v))) : '');
     setReceiptAction({ receipt, mode });
     setCorrectionAmount(String(toRupees(receipt.total)));
+    setEditAdjustments({
+      futureArrears: toInput(receipt.future_arrears ?? legacy?.future_arrears),
+      futureInterest: toInput(receipt.future_interest ?? legacy?.future_interest),
+      futurePenalty: toInput(receipt.future_penalty ?? legacy?.future_penalty),
+      bpAdjustment: toInput(receipt.bp_adjustment ?? legacy?.bp_adjustment),
+      agentCommissionAdjustment: toInput(receipt.agent_commission_adjustment ?? legacy?.agent_commission_adjustment),
+    });
     setCorrectionReason('');
   };
 
@@ -218,6 +234,17 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
       Alert.alert('Invalid amount', 'Enter a valid corrected amount greater than zero.');
       return;
     }
+    const adjustments = [
+      toPaise(editAdjustments.futureArrears || 0),
+      toPaise(editAdjustments.futureInterest || 0),
+      toPaise(editAdjustments.futurePenalty || 0),
+      toPaise(editAdjustments.bpAdjustment || 0),
+      toPaise(editAdjustments.agentCommissionAdjustment || 0),
+    ];
+    if (mode === 'edit' && adjustments.some(v => v < 0)) {
+      Alert.alert('Invalid adjustments', 'Adjustment amounts cannot be negative.');
+      return;
+    }
     setCorrecting(true);
     try {
       if (mode === 'delete') {
@@ -228,10 +255,15 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
         setReceiptAction(null);
         await load();
       } else {
-        const { data: replacementId, error } = await supabase.rpc('correct_receipt_amount', {
+        const { data: replacementId, error } = await supabase.rpc('correct_receipt', {
           p_receipt_id: receipt.id,
           p_new_amount: toPaise(amount),
           p_reason: correctionReason.trim(),
+          p_future_arrears: adjustments[0],
+          p_future_interest: adjustments[1],
+          p_future_penalty: adjustments[2],
+          p_bp_adjustment: adjustments[3],
+          p_agent_commission_adjustment: adjustments[4],
         });
         if (error) throw new Error(error.message);
         const { data: replacement, error: fetchError } = await supabase.from('receipts')
@@ -312,8 +344,9 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
             <Text style={st.hint}>
               Receipt #{r.receipt_no}
               {r.legacy_receipt_sources?.[0]
-                ? ` · Paper ${r.legacy_receipt_sources[0].paper_receipt_no || "—"}${Number(r.legacy_receipt_sources[0].bp_adjustment) > 0 ? ` · BP adj. ${rupees(r.legacy_receipt_sources[0].bp_adjustment)}` : ''}${Number(r.legacy_receipt_sources[0].agent_commission_adjustment) > 0 ? ` · Agent commission adj. ${rupees(r.legacy_receipt_sources[0].agent_commission_adjustment)}` : ''}`
-                : ""}{" "}
+                ? ` · Paper ${r.legacy_receipt_sources[0].paper_receipt_no || "—"}`
+                : ""}
+              {receiptAdjustmentParts(r).length > 0 ? ` · ${receiptAdjustmentParts(r).join(' · ')}` : ''}{" "}
               · {r.memberships?.chit_groups?.series} #{r.memberships?.ticket_no}{" "}
               · {monthName(r.month_label)} · {r.mode}
               {r.cheque_tracking
@@ -371,8 +404,8 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
               </View>
             )}
             {canManageReceipts && r.status === 'ACTIVE' && <View style={[st.row, { justifyContent: 'flex-start', flexWrap: 'wrap', marginTop: 6 }]}>
-              {!r.legacy_receipt_sources?.length && !(r.mode === 'Cheque' && r.cheque_tracking?.clearance_status !== 'PENDING') &&
-                <TouchableOpacity style={st.smallBtn} onPress={() => openReceiptAction(r, 'edit')}><Text>Edit amount</Text></TouchableOpacity>}
+              {!(r.mode === 'Cheque' && r.cheque_tracking?.clearance_status !== 'PENDING') &&
+                <TouchableOpacity style={st.smallBtn} onPress={() => openReceiptAction(r, 'edit')}><Text>Edit</Text></TouchableOpacity>}
               <TouchableOpacity style={[st.smallBtn, { backgroundColor: '#fdeaea' }]} onPress={() => openReceiptAction(r, 'delete')}>
                 <Text style={{ color: '#820F10' }}>Delete / reverse</Text>
               </TouchableOpacity>
@@ -440,10 +473,22 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
       <Modal visible={!!receiptAction} transparent animationType="fade" onRequestClose={() => setReceiptAction(null)}>
         <View style={{ flex: 1, justifyContent: 'center', padding: 20, backgroundColor: '#0008' }}>
           <View style={[st.card, { backgroundColor: '#fff' }]}>
-            <Text style={st.name}>{receiptAction?.mode === 'edit' ? 'Correct receipt amount' : 'Delete / reverse receipt'}</Text>
+            <Text style={st.name}>{receiptAction?.mode === 'edit' ? 'Edit receipt' : 'Delete / reverse receipt'}</Text>
             <Text style={st.hint}>Receipt #{receiptAction?.receipt.receipt_no}. The original record will be retained for audit.</Text>
-            {receiptAction?.mode === 'edit' && <TextInput style={st.in} placeholder="Correct amount (₹)" keyboardType="decimal-pad"
-              value={correctionAmount} onChangeText={setCorrectionAmount} />}
+            {receiptAction?.mode === 'edit' && <ScrollView style={{ maxHeight: 280 }}>
+              <TextInput style={st.in} placeholder="Correct amount (₹)" keyboardType="decimal-pad"
+                value={correctionAmount} onChangeText={setCorrectionAmount} />
+              <TextInput style={st.in} placeholder="Future arrears (₹)" keyboardType="decimal-pad"
+                value={editAdjustments.futureArrears} onChangeText={v => setEditAdjustments(a => ({ ...a, futureArrears: v }))} />
+              <TextInput style={st.in} placeholder="Future interest (₹)" keyboardType="decimal-pad"
+                value={editAdjustments.futureInterest} onChangeText={v => setEditAdjustments(a => ({ ...a, futureInterest: v }))} />
+              <TextInput style={st.in} placeholder="Future penalty (₹)" keyboardType="decimal-pad"
+                value={editAdjustments.futurePenalty} onChangeText={v => setEditAdjustments(a => ({ ...a, futurePenalty: v }))} />
+              <TextInput style={st.in} placeholder="BP adjustment (₹)" keyboardType="decimal-pad"
+                value={editAdjustments.bpAdjustment} onChangeText={v => setEditAdjustments(a => ({ ...a, bpAdjustment: v }))} />
+              <TextInput style={st.in} placeholder="Agent commission adjustment (₹)" keyboardType="decimal-pad"
+                value={editAdjustments.agentCommissionAdjustment} onChangeText={v => setEditAdjustments(a => ({ ...a, agentCommissionAdjustment: v }))} />
+            </ScrollView>}
             <TextInput style={st.in} placeholder="Reason for change" value={correctionReason} onChangeText={setCorrectionReason}
               multiline maxLength={500} />
             <TouchableOpacity style={st.btn} disabled={correcting || !correctionReason.trim()} onPress={() => { void saveReceiptAction(); }}>

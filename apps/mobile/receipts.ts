@@ -5,10 +5,22 @@ import * as MediaLibrary from 'expo-media-library/legacy'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Platform, TurboModuleRegistry } from 'react-native'
 import type { ShareSingleOptions } from 'react-native-share'
-import { phoneDigits, receiptHtml, receiptWhatsAppText } from './chit'
+import { phoneDigits, receiptHtml, receiptWhatsAppText, rupees } from './chit'
 import { LOGO } from './logoData'
 
-export const RECEIPT_SELECT = '*, memberships(ticket_no, customers(name,phone,member_code), chit_groups(series)), payment_allocations(id,amount,allocation_type,installments(month_label)), legacy_receipt_sources(paper_receipt_no,paper_book,bp_adjustment,agent_commission_adjustment), cheque_tracking(clearance_status,notes,updated_at), receipt_scan_attachments(id,object_path,recognized_text,created_at)'
+export const RECEIPT_SELECT = '*, memberships(ticket_no, customers(name,phone,member_code), chit_groups(series)), payment_allocations(id,amount,allocation_type,installments(month_label)), legacy_receipt_sources(paper_receipt_no,paper_book,future_arrears,future_interest,future_penalty,bp_adjustment,agent_commission_adjustment), cheque_tracking(clearance_status,notes,updated_at), receipt_scan_attachments(id,object_path,recognized_text,created_at), future_arrears, future_interest, future_penalty, bp_adjustment, agent_commission_adjustment'
+
+export function receiptAdjustmentParts(receipt: any): string[] {
+  const legacy = receipt?.legacy_receipt_sources?.[0]
+  const items: Array<[string, number]> = [
+    ['Future arrears', Number(receipt?.future_arrears ?? legacy?.future_arrears ?? 0) || 0],
+    ['Future interest', Number(receipt?.future_interest ?? legacy?.future_interest ?? 0) || 0],
+    ['Future penalty', Number(receipt?.future_penalty ?? legacy?.future_penalty ?? 0) || 0],
+    ['BP adj.', Number(receipt?.bp_adjustment ?? legacy?.bp_adjustment ?? 0) || 0],
+    ['Agent commission adj.', Number(receipt?.agent_commission_adjustment ?? legacy?.agent_commission_adjustment ?? 0) || 0],
+  ]
+  return items.filter(([, value]) => value > 0).map(([label, value]) => `${label} ${rupees(value)}`)
+}
 export const receiptImageSavedLocation = () => Platform.OS === 'android' ? 'your selected folder (usually Downloads)' : 'Photos'
 
 /** Render the company-format receipt to PDF and open the share sheet (Chat, print, save). */

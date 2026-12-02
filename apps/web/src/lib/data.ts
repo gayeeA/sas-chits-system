@@ -1,7 +1,42 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { rupees } from '../chit'
 import { supabase } from '../supabase'
 
-export const RECEIPT_SELECT = '*, memberships(ticket_no, customers(name,phone,member_code), chit_groups(series,name)), payment_allocations(id,amount,allocation_type,installments(month_label)), legacy_receipt_sources(paper_receipt_no,paper_book,source_file,bp_adjustment,agent_commission_adjustment), cheque_tracking(clearance_status,notes,updated_at), receipt_scan_attachments(id,object_path,recognized_text,created_at)'
+export const RECEIPT_SELECT = '*, memberships(ticket_no, customers(name,phone,member_code), chit_groups(series,name)), payment_allocations(id,amount,allocation_type,installments(month_label)), legacy_receipt_sources(paper_receipt_no,paper_book,source_file,future_arrears,future_interest,future_penalty,bp_adjustment,agent_commission_adjustment), cheque_tracking(clearance_status,notes,updated_at), receipt_scan_attachments(id,object_path,recognized_text,created_at), future_arrears, future_interest, future_penalty, bp_adjustment, agent_commission_adjustment'
+
+export type ReceiptAdjustments = {
+  future_arrears: number
+  future_interest: number
+  future_penalty: number
+  bp_adjustment: number
+  agent_commission_adjustment: number
+}
+
+export const ADJUSTMENT_LABELS: Array<[keyof ReceiptAdjustments, string]> = [
+  ['future_arrears', 'Future arrears'],
+  ['future_interest', 'Future interest'],
+  ['future_penalty', 'Future penalty'],
+  ['bp_adjustment', 'BP adj.'],
+  ['agent_commission_adjustment', 'Agent commission adj.'],
+]
+
+export function receiptAdjustments(receipt: any): ReceiptAdjustments {
+  const legacy = receipt?.legacy_receipt_sources?.[0]
+  return {
+    future_arrears: Number(receipt?.future_arrears ?? legacy?.future_arrears ?? 0) || 0,
+    future_interest: Number(receipt?.future_interest ?? legacy?.future_interest ?? 0) || 0,
+    future_penalty: Number(receipt?.future_penalty ?? legacy?.future_penalty ?? 0) || 0,
+    bp_adjustment: Number(receipt?.bp_adjustment ?? legacy?.bp_adjustment ?? 0) || 0,
+    agent_commission_adjustment: Number(receipt?.agent_commission_adjustment ?? legacy?.agent_commission_adjustment ?? 0) || 0,
+  }
+}
+
+export function receiptAdjustmentParts(receipt: any): string[] {
+  const adj = receiptAdjustments(receipt)
+  return ADJUSTMENT_LABELS
+    .filter(([key]) => adj[key] > 0)
+    .map(([key, label]) => `${label} ${rupees(adj[key])}`)
+}
 
 /** Throws the Supabase error so callers can use try/catch or useAsync. */
 export function must<T>(result: { data: T; error: { message: string } | null }): T {

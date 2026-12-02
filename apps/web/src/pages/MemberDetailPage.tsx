@@ -3,10 +3,11 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../supabase'
 import { calculateSimpleInterest360, formatDate, memberLedgerWhatsAppText, monthName, reminderText, reminderTextTelugu, rupees, todayISO, toPaise, toRupees, remainingBalance, paidAfterDividend, dueAfterDividend } from '../chit'
 import { useReceiptView } from '../App'
-import { errorText, fetchAll, must, RECEIPT_SELECT, useAsync, useAuth } from '../lib/data'
+import { errorText, fetchAll, must, RECEIPT_SELECT, receiptAdjustmentParts, useAsync, useAuth } from '../lib/data'
 import { Badge, ConfirmModal, ContactButtons, Empty, Loading, Modal, Money, PageHeader, Tabs } from '../components/ui'
 import { ErrorMessage, Field, SelectField, TextArea } from '../components/DataControls'
 import MemberForm from '../components/MemberForm'
+import ReceiptEditModal from '../components/ReceiptEditModal'
 import { shareElementAsImage } from '../lib/shareImage'
 
 export default function MemberDetailPage() {
@@ -26,6 +27,7 @@ export default function MemberDetailPage() {
   const [followup, setFollowup] = useState<any>({ activity_type: 'Call', notes: '', promised_date: '', next_followup_date: '' })
   const [savingFollowup, setSavingFollowup] = useState(false)
   const [receiptBusyId, setReceiptBusyId] = useState('')
+  const [editingReceipt, setEditingReceipt] = useState<any>(null)
   const statementImageRef = useRef<HTMLDivElement>(null)
 
   const { data, error: loadError, loading, reload } = useAsync(async () => {
@@ -106,33 +108,6 @@ export default function MemberDetailPage() {
       }).eq('id', receipt.id)
       if (cancelError) setError(errorText(cancelError))
       else await reload()
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setReceiptBusyId('')
-    }
-  }
-
-  const editMemberReceipt = async (receipt: any) => {
-    const amountText = window.prompt(`Correct amount for receipt ${receipt.receipt_no} (₹):`, String(toRupees(receipt.total)))
-    if (amountText === null) return
-    const amount = Number(amountText)
-    if (!Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(toPaise(amount))) {
-      setError('Enter a valid corrected amount greater than zero.')
-      return
-    }
-    const reason = window.prompt('Why is this receipt amount being corrected?')
-    if (!reason?.trim()) return
-    setReceiptBusyId(receipt.id); setError('')
-    try {
-      const replacementId = must(await supabase.rpc('correct_receipt_amount', {
-        p_receipt_id: receipt.id,
-        p_new_amount: toPaise(amount),
-        p_reason: reason.trim(),
-      })) as string
-      const replacement = must(await supabase.from('receipts').select(RECEIPT_SELECT).eq('id', replacementId).single())
-      await reload()
-      showReceipt(replacement)
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -324,17 +299,20 @@ export default function MemberDetailPage() {
 
     {tab === 'payments' && <section className="card">{receipts.length ? <div className="table-wrap"><table>
       <thead><tr><th>Receipt</th><th>Date</th><th>Group</th><th>Month</th><th>Mode</th><th className="r">Amount</th><th>Status</th><th>Actions</th></tr></thead>
-      <tbody>{receipts.map(r => <tr key={r.id} className={r.status === 'CANCELLED' ? 'struck' : ''}>
-        <td><button className="link" onClick={() => showReceipt(r)}>{r.receipt_no}</button></td><td>{formatDate(r.receipt_date)}</td>
+      <tbody>{receipts.map(r => {
+        const adjParts = receiptAdjustmentParts(r)
+        const canEdit = auth.isManager && r.status === 'ACTIVE' && !(r.mode === 'Cheque' && r.cheque_tracking?.clearance_status !== 'PENDING')
+        return <tr key={r.id} className={r.status === 'CANCELLED' ? 'struck' : ''}>
+        <td><button className="link" onClick={() => showReceipt(r)}>{r.receipt_no}</button>{adjParts.length > 0 && <div className="muted small">{adjParts.join(' · ')}</div>}</td><td>{formatDate(r.receipt_date)}</td>
         <td>{r.memberships?.chit_groups?.series}</td><td>{monthName(r.month_label)}</td><td>{r.mode}</td>
         <td className="r"><Money value={r.total} /></td><td><Badge status={r.status} /></td>
-        <td>{auth.isOwner && r.status === 'ACTIVE' && <>
-          {!r.legacy_receipt_sources?.length && !(r.mode === 'Cheque' && r.cheque_tracking?.clearance_status !== 'PENDING') && <button className="small" disabled={receiptBusyId === r.id} onClick={() => { void editMemberReceipt(r) }}>Edit amount</button>}{' '}
+        <td>{auth.isManager && r.status === 'ACTIVE' && <>
+          {canEdit && <button className="small" disabled={receiptBusyId === r.id} onClick={() => setEditingReceipt(r)}>Edit</button>}{' '}
           <button className="small danger" disabled={receiptBusyId === r.id} onClick={() => { void cancelMemberReceipt(r) }}>{receiptBusyId === r.id ? 'Saving…' : 'Delete / reverse'}</button>
-        </>}</td></tr>)}</tbody></table></div>
+        </>}</td></tr>})}</tbody></table></div>
       : <Empty>No payments yet.</Empty>}
       <ErrorMessage>{error}</ErrorMessage>
-      <p className="muted small">Delete cancels the receipt and reverses its allocations; the audit record is retained. Editing amount cancels the original and creates a corrected replacement receipt.</p>
+      <p className="muted small">Delete cancels the receipt and reverses its allocations; the audit record is retained. Editing cancels the original and creates a corrected replacement receipt.</p>
     </section>}
 
     {tab === 'lifts' && <section className="card">{lifts.length ? <div className="table-wrap"><table>
@@ -369,6 +347,12 @@ export default function MemberDetailPage() {
     {assigning && <Modal title={`Assign ${m.name} to a group`} onClose={() => setAssigning(false)}>
       <AssignGroup memberId={m.id} onSaved={async () => { setAssigning(false); await reload() }} />
     </Modal>}
+    {editingReceipt && <ReceiptEditModal receipt={editingReceipt} onCancel={() => setEditingReceipt(null)}
+      onSaved={async replacement => {
+        setEditingReceipt(null)
+        await reload()
+        showReceipt(replacement)
+      }} />}
     {confirmation && <ConfirmModal title={confirmation.title} message={confirmation.message}
       confirmLabel={confirmation.confirmLabel} danger busy={confirming} error={error}
       onCancel={() => { if (!confirming) setConfirmation(null) }}

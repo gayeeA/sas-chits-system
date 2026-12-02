@@ -2,11 +2,12 @@ import { useState } from 'react'
 import { supabase } from '../supabase'
 import { currentMonth, formatDate, monthName, PAYMENT_MODES, rupees, todayISO } from '../chit'
 import { useReceiptView } from '../App'
-import { csvRupees, errorText, fetchAll, RECEIPT_SELECT, useAsync, useAuth } from '../lib/data'
+import { csvRupees, errorText, fetchAll, RECEIPT_SELECT, receiptAdjustmentParts, receiptAdjustments, useAsync, useAuth } from '../lib/data'
 import { Badge, Empty, ExportButton, PeriodPicker, Loading, Modal, Money, PageHeader } from '../components/ui'
 import { ErrorMessage } from '../components/DataControls'
 import LegacyReceiptEntry from '../components/LegacyReceiptEntry'
 import LegacyReceiptImport from '../components/LegacyReceiptImport'
+import ReceiptEditModal from '../components/ReceiptEditModal'
 import { readReceiptImage } from '../lib/receiptOcr'
 
 export default function ReceiptsPage() {
@@ -20,6 +21,7 @@ export default function ReceiptsPage() {
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState('')
   const [legacyMode, setLegacyMode] = useState<'' | 'entry' | 'import'>('')
+  const [editingReceipt, setEditingReceipt] = useState<any>(null)
   const [scanText, setScanText] = useState('')
   const [scanBusy, setScanBusy] = useState('')
 
@@ -91,7 +93,11 @@ export default function ReceiptsPage() {
         { label: 'Month', value: r => r.month_label }, { label: 'Amount (₹)', value: r => csvRupees(r.total) }, { label: 'Mode', value: r => r.mode },
         { label: 'Bank', value: r => r.bank }, { label: 'Reference', value: r => r.ref_no }, { label: 'Received by', value: r => r.received_by },
         { label: 'Paper receipt no', value: r => r.legacy_receipt_sources?.[0]?.paper_receipt_no }, { label: 'Receipt book', value: r => r.legacy_receipt_sources?.[0]?.paper_book },
-        { label: 'BP adjustment (₹)', value: r => csvRupees(r.legacy_receipt_sources?.[0]?.bp_adjustment) }, { label: 'Agent commission adjustment (₹)', value: r => csvRupees(r.legacy_receipt_sources?.[0]?.agent_commission_adjustment) },
+        { label: 'Future arrears (₹)', value: r => csvRupees(receiptAdjustments(r).future_arrears) },
+        { label: 'Future interest (₹)', value: r => csvRupees(receiptAdjustments(r).future_interest) },
+        { label: 'Future penalty (₹)', value: r => csvRupees(receiptAdjustments(r).future_penalty) },
+        { label: 'BP adjustment (₹)', value: r => csvRupees(receiptAdjustments(r).bp_adjustment) },
+        { label: 'Agent commission adjustment (₹)', value: r => csvRupees(receiptAdjustments(r).agent_commission_adjustment) },
         { label: 'Status', value: r => r.status }, { label: 'Cancel reason', value: r => r.cancelled_reason },
       ]} /></>} />
     <div className="filters">
@@ -108,22 +114,29 @@ export default function ReceiptsPage() {
     <Loading show={loading && !data} />
     {data && (rows.length ? <section className="card"><div className="table-wrap"><table>
       <thead><tr><th>No. / paper ref</th><th>Date</th><th>Member</th><th>Group</th><th>Month</th><th>Mode / cheque</th><th className="r">Amount</th><th>Status</th><th>Actions</th></tr></thead>
-      <tbody>{rows.map(receipt => <tr key={receipt.id} className={receipt.status === 'CANCELLED' ? 'struck' : ''}>
-        <td>{receipt.receipt_no}{receipt.legacy_receipt_sources?.[0] && <div className="muted small">Paper {receipt.legacy_receipt_sources[0].paper_receipt_no || '—'}{receipt.legacy_receipt_sources[0].paper_book ? ` · ${receipt.legacy_receipt_sources[0].paper_book}` : ''}{Number(receipt.legacy_receipt_sources[0].bp_adjustment) > 0 ? ` · BP adj. ${rupees(receipt.legacy_receipt_sources[0].bp_adjustment)}` : ''}{Number(receipt.legacy_receipt_sources[0].agent_commission_adjustment) > 0 ? ` · Agent commission adj. ${rupees(receipt.legacy_receipt_sources[0].agent_commission_adjustment)}` : ''}</div>}</td><td>{formatDate(receipt.receipt_date)}</td>
+      <tbody>{rows.map(receipt => {
+        const adjParts = receiptAdjustmentParts(receipt)
+        const canEdit = auth.isManager && receipt.status === 'ACTIVE' && !(receipt.mode === 'Cheque' && receipt.cheque_tracking?.clearance_status !== 'PENDING')
+        return <tr key={receipt.id} className={receipt.status === 'CANCELLED' ? 'struck' : ''}>
+        <td>{receipt.receipt_no}{(receipt.legacy_receipt_sources?.[0] || adjParts.length > 0) && <div className="muted small">
+          {receipt.legacy_receipt_sources?.[0] ? `Paper ${receipt.legacy_receipt_sources[0].paper_receipt_no || '—'}${receipt.legacy_receipt_sources[0].paper_book ? ` · ${receipt.legacy_receipt_sources[0].paper_book}` : ''}` : ''}
+          {adjParts.length > 0 ? `${receipt.legacy_receipt_sources?.[0] ? ' · ' : ''}${adjParts.join(' · ')}` : ''}
+        </div>}</td><td>{formatDate(receipt.receipt_date)}</td>
         <td>{receipt.memberships?.customers?.name} <span className="muted small">{receipt.memberships?.customers?.member_code}</span></td>
         <td>{receipt.memberships?.chit_groups?.series} #{receipt.memberships?.ticket_no}</td><td>{monthName(receipt.month_label)}</td>
         <td>{receipt.mode}{receipt.cheque_tracking && <div><Badge status={receipt.cheque_tracking.clearance_status} /></div>}</td><td className="r"><Money value={receipt.total} /></td>
         <td><Badge status={receipt.status} />{receipt.cancelled_reason && <div className="muted small">{receipt.cancelled_reason}</div>}</td>
         <td>
           <button className="small" onClick={() => showReceipt(receipt)}>View</button>{' '}
+          {canEdit && <><button className="small" onClick={() => setEditingReceipt(receipt)}>Edit</button>{' '}</>}
           {receipt.receipt_scan_attachments?.length > 0 && <><button className="small" onClick={() => { void openScan(receipt) }}>Photo</button>{auth.isManager && <button className="small" disabled={scanBusy === receipt.id} onClick={() => { void readScan(receipt) }}>{scanBusy === receipt.id ? 'Reading scan…' : '📷 Read scan'}</button>}{' '}</>}
           {auth.isManager && receipt.mode === 'Cheque' && receipt.cheque_tracking?.clearance_status === 'PENDING' && <><button className="small" disabled={busyId === receipt.id} onClick={() => updateCheque(receipt, 'CLEARED')}>Cleared</button>{' '}<button className="small danger" disabled={busyId === receipt.id} onClick={() => updateCheque(receipt, 'BOUNCED')}>Bounced</button>{' '}</>}
           {receipt.memberships?.customers?.phone && (
             <button className="btn small wa" onClick={() => showReceipt(receipt)}>💬 Chat image</button>
           )}{' '}
-          {auth.isOwner && receipt.status === 'ACTIVE' && <button className="small" disabled={busyId === receipt.id} onClick={() => cancel(receipt)}>Cancel</button>}
+          {auth.isManager && receipt.status === 'ACTIVE' && <button className="small" disabled={busyId === receipt.id} onClick={() => cancel(receipt)}>Cancel</button>}
         </td>
-      </tr>)}</tbody>
+      </tr>})}</tbody>
     </table></div></section> : <Empty>No receipts in this period.</Empty>)}
     {!!legacyMode && <Modal title={legacyMode === 'entry' ? 'Paper receipt entry' : 'Import historical payments'} wide onClose={() => setLegacyMode('')}>
       {legacyMode === 'entry'
@@ -135,6 +148,12 @@ export default function ReceiptsPage() {
         }} />
         : <LegacyReceiptImport onDone={async () => { setLegacyMode(''); await reload() }} />}
     </Modal>}
+    {editingReceipt && <ReceiptEditModal receipt={editingReceipt} onCancel={() => setEditingReceipt(null)}
+      onSaved={async replacement => {
+        setEditingReceipt(null)
+        await reload()
+        showReceipt(replacement)
+      }} />}
     {!!scanText && <Modal title="Text read from paper receipt" wide onClose={() => setScanText('')}>
       <p className="muted">OCR output is a transcription aid. Check every amount and receipt number against the paper original.</p>
       <textarea rows={14} value={scanText} onChange={e => setScanText(e.target.value)} />

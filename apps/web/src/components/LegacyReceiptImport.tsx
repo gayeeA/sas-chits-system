@@ -17,6 +17,9 @@ const FIELDS = [
   ['amount', 'Amount received (₹)', ['amount', 'amount received', 'paid', 'paid amount', 'received', 'collection', 'total']],
   ['receipt', 'Paper receipt number', ['receipt', 'receipt no', 'receipt number', 'bill no']],
   ['book', 'Receipt book / series', ['book', 'book no', 'receipt book', 'receipt series']],
+  ['future_arrears', 'Future arrears (₹)', ['future arrears', 'future arrears adj']],
+  ['future_interest', 'Future interest (₹)', ['future interest', 'future interest adj']],
+  ['future_penalty', 'Future penalty (₹)', ['future penalty', 'future penalty adj']],
   ['bp_adjustment', 'BP adjustment (₹)', ['bp adjustment', 'bp adj', 'bp adjustment amount']],
   ['agent_commission_adjustment', 'Agent commission adjustment (₹)', ['agent commission adjustment', 'agent commission adj', 'commission adjustment', 'agent commision adjustment', 'agent commission adjustment amount']],
   ['mode', 'Payment method', ['mode', 'payment mode', 'payment method']],
@@ -39,7 +42,7 @@ const suggest = (headers: string[]): Mapping => {
   }
   return out
 }
-const TEMPLATE = [{ member_code: 'M0001', group: 'SL-01', ticket: 1, month: '2026-01', date: '05/01/2026', amount: 5000, receipt: '15100', book: 'Old Book 1', bp_adjustment: 0, agent_commission_adjustment: 0, mode: 'Cash', bank: '', reference: '', received_by: 'Collector name', notes: '' }]
+const TEMPLATE = [{ member_code: 'M0001', group: 'SL-01', ticket: 1, month: '2026-01', date: '05/01/2026', amount: 5000, receipt: '15100', book: 'Old Book 1', future_arrears: 0, future_interest: 0, future_penalty: 0, bp_adjustment: 0, agent_commission_adjustment: 0, mode: 'Cash', bank: '', reference: '', received_by: 'Collector name', notes: '' }]
 
 export default function LegacyReceiptImport({ onDone }: { onDone: () => void }) {
   const [file, setFile] = useState<{ name: string; headers: string[]; rows: Record<string, unknown>[] } | null>(null)
@@ -88,12 +91,18 @@ export default function LegacyReceiptImport({ onDone }: { onDone: () => void }) 
       const amountRaw = String(get(raw, 'amount') ?? '').replace(/[₹,\s]/g, '')
       const amountRupees = Number(amountRaw)
       if (!Number.isFinite(amountRupees) || amountRupees <= 0) errors.push('Amount must be a positive number in rupees')
-      const adjustmentRupees = (key: 'bp_adjustment' | 'agent_commission_adjustment', label: string) => {
+      const adjustmentRupees = (
+        key: 'future_arrears' | 'future_interest' | 'future_penalty' | 'bp_adjustment' | 'agent_commission_adjustment',
+        label: string
+      ) => {
         const rawValue = String(get(raw, key) ?? '').replace(/[₹,\s]/g, '')
         const value = rawValue ? Number(rawValue) : 0
         if (!Number.isFinite(value) || value < 0) errors.push(`${label} must be zero or a positive amount in rupees`)
         return Number.isFinite(value) && value >= 0 ? toPaise(value) : 0
       }
+      const futureArrears = adjustmentRupees('future_arrears', 'Future arrears')
+      const futureInterest = adjustmentRupees('future_interest', 'Future interest')
+      const futurePenalty = adjustmentRupees('future_penalty', 'Future penalty')
       const bpAdjustment = adjustmentRupees('bp_adjustment', 'BP adjustment')
       const agentCommissionAdjustment = adjustmentRupees('agent_commission_adjustment', 'Agent commission adjustment')
       const modeInput = String(get(raw, 'mode') ?? 'Cash').trim().toLowerCase()
@@ -104,6 +113,7 @@ export default function LegacyReceiptImport({ onDone }: { onDone: () => void }) 
         amount: Number.isFinite(amountRupees) ? toPaise(amountRupees) : 0, mode,
         paper_receipt_no: String(get(raw, 'receipt') ?? '').trim() || null,
         paper_book: String(get(raw, 'book') ?? '').trim() || null,
+        future_arrears: futureArrears, future_interest: futureInterest, future_penalty: futurePenalty,
         bp_adjustment: bpAdjustment, agent_commission_adjustment: agentCommissionAdjustment,
         bank: String(get(raw, 'bank') ?? '').trim() || null, ref_no: String(get(raw, 'reference') ?? '').trim() || null,
         received_by: String(get(raw, 'received_by') ?? '').trim() || null, notes: String(get(raw, 'notes') ?? '').trim() || null,
@@ -133,6 +143,8 @@ export default function LegacyReceiptImport({ onDone }: { onDone: () => void }) 
         p_receipt_date: row.data.receipt_date, p_mode: row.data.mode, p_bank: row.data.bank,
         p_ref_no: row.data.ref_no, p_received_by: row.data.received_by, p_notes: row.data.notes,
         p_paper_receipt_no: row.data.paper_receipt_no, p_paper_book: row.data.paper_book, p_source_file: file.name,
+        p_future_arrears: row.data.future_arrears, p_future_interest: row.data.future_interest,
+        p_future_penalty: row.data.future_penalty,
         p_bp_adjustment: row.data.bp_adjustment, p_agent_commission_adjustment: row.data.agent_commission_adjustment,
       })
       if (saveError) failed.push({ line: row.line, message: `Row ${row.line}${row.data.paper_receipt_no ? ` (receipt ${row.data.paper_receipt_no})` : ''}: ${errorText(saveError)}` })

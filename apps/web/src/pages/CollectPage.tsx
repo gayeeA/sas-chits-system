@@ -50,6 +50,17 @@ export default function CollectPage() {
   const dueNow = quote ? Number(quote.current_due) + Number(quote.arrears_due) : 0
 
   const save = async () => {
+    const adjustments = [
+      toPaise(form.futureArrears || 0),
+      toPaise(form.futureInterest || 0),
+      toPaise(form.futurePenalty || 0),
+      toPaise(form.bpAdjustment || 0),
+      toPaise(form.agentCommissionAdjustment || 0),
+    ]
+    if (adjustments.some(v => v < 0)) {
+      setError('Adjustment amounts cannot be negative.')
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -64,6 +75,11 @@ export default function CollectPage() {
         p_received_by: form.receivedBy?.trim() || auth.displayName,
         p_notes: form.notes?.trim() || null,
         p_receipt_date: form.date || null,
+        p_future_arrears: adjustments[0],
+        p_future_interest: adjustments[1],
+        p_future_penalty: adjustments[2],
+        p_bp_adjustment: adjustments[3],
+        p_agent_commission_adjustment: adjustments[4],
       }))
       const receipt = must(await supabase.from('receipts').select(RECEIPT_SELECT).eq('id', receiptId).single())
       setForm({ mode: form.mode, date: todayISO(), receivedBy: form.receivedBy })
@@ -135,6 +151,17 @@ export default function CollectPage() {
           {form.mode === 'Cheque' && <Field label="Cheque date" name="refDate" values={form} setValues={setForm} type="date" />}
           <Field label="Received by" name="receivedBy" values={form} setValues={setForm} placeholder={auth.displayName} />
         </div>
+        <details style={{ marginTop: 12 }}>
+          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Adjustments (optional — audit reference only)</summary>
+          <div className="grid" style={{ marginTop: 10 }}>
+            <Field label="Future arrears (₹)" name="futureArrears" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
+            <Field label="Future interest (₹)" name="futureInterest" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
+            <Field label="Future penalty (₹)" name="futurePenalty" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
+            <Field label="BP adjustment (₹)" name="bpAdjustment" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
+            <Field label="Agent commission adjustment (₹)" name="agentCommissionAdjustment" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
+          </div>
+          <p className="muted small">Recorded for audit reference alongside the receipt without changing the cash total or ledger balances.</p>
+        </details>
         <div className="grid"><TextArea label="Notes (optional)" name="notes" values={form} setValues={setForm} /></div>
 
         {quote && <div className="quote">

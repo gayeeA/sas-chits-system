@@ -15,6 +15,7 @@ export default function CollectScreen({ navigation, route }: ScreenProps<'Collec
   const [quote, setQuote] = useState<any>(null)
   const [busy, setBusy] = useState(false)
   const [savedReceipt, setSavedReceipt] = useState<any>(null)
+  const [showAdjustments, setShowAdjustments] = useState(false)
   const [requestId] = useState(newRequestId())
   const [queuedCount, setQueuedCount] = useState(0)
   const imageRef = useRef<ViewShotRef>(null)
@@ -35,11 +36,27 @@ export default function CollectScreen({ navigation, route }: ScreenProps<'Collec
 
   const save = async () => {
     if (busy) return
+    const adjustments = [
+      toPaise(form.futureArrears || 0),
+      toPaise(form.futureInterest || 0),
+      toPaise(form.futurePenalty || 0),
+      toPaise(form.bpAdjustment || 0),
+      toPaise(form.agentCommissionAdjustment || 0),
+    ]
+    if (adjustments.some(v => v < 0)) {
+      Alert.alert('Invalid adjustments', 'Adjustment amounts cannot be negative.')
+      return
+    }
     setBusy(true)
     const payment: PendingPayment = {
       p_request_id: requestId, p_membership_id: due.membership_id, p_month_label: due.current_month,
       p_amount: total, p_mode: form.mode, p_bank: form.bank || null, p_ref_no: form.ref || null,
       p_ref_date: null, p_received_by: form.receivedBy || null, p_notes: form.notes || null, p_receipt_date: todayISO(),
+      p_future_arrears: adjustments[0],
+      p_future_interest: adjustments[1],
+      p_future_penalty: adjustments[2],
+      p_bp_adjustment: adjustments[3],
+      p_agent_commission_adjustment: adjustments[4],
     }
     const { data: receiptId, error } = await supabase.rpc('record_payment_idempotent', payment)
     if (error) {
@@ -186,6 +203,16 @@ export default function CollectScreen({ navigation, route }: ScreenProps<'Collec
       </TouchableOpacity>)}</View>
     {form.mode !== 'Cash' && <>{field('Bank / UPI app', 'bank', false)}{field('Cheque no. / reference', 'ref', false)}</>}
     {field('Received by', 'receivedBy', false)}
+    <TouchableOpacity style={[st.smallBtn, { alignSelf: 'flex-start', marginVertical: 6 }]} onPress={() => setShowAdjustments(v => !v)}>
+      <Text>{showAdjustments ? 'Hide adjustments' : '+ Adjustments (optional)'}</Text>
+    </TouchableOpacity>
+    {showAdjustments && <View style={st.card}>
+      {field('Future arrears (₹)', 'futureArrears')}
+      {field('Future interest (₹)', 'futureInterest')}
+      {field('Future penalty (₹)', 'futurePenalty')}
+      {field('BP adjustment (₹)', 'bpAdjustment')}
+      {field('Agent commission adjustment (₹)', 'agentCommissionAdjustment')}
+    </View>}
     {field('Notes (optional)', 'notes', false)}
     <Text style={st.name}>Total {rupees(total)}</Text>
     <TouchableOpacity style={[st.btn, (!total || !due.current_month || busy) && { opacity: 0.4 }]}
