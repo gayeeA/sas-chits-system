@@ -1,4 +1,4 @@
--- Derive net due from the immutable gross and dividend columns. This avoids
+-- Derive net due from the gross and dividend columns. This avoids
 -- trusting a stale stored `net` value in dues, quotes, payment allocations,
 -- receipt corrections, or receipt-cancellation reversals.
 
