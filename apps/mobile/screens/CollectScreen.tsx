@@ -168,6 +168,7 @@ export default function CollectScreen({ navigation, route }: ScreenProps<'Collec
     <View style={[st.card, { marginTop: 8 }]}>
       <Text>Previous due: {rupees(due.arrears)}</Text>
       <Text>This month: {rupees(due.current_balance)}</Text>
+      {Number(due.current_credit_applied) > 0 && <Text>Credit applied this month: {rupees(Number(due.current_credit_applied))}</Text>}
       <Text>Advance credit: {rupees(Number(due.advance_credit) || 0)}</Text>
       <Text style={st.name}>Total outstanding: {rupees(due.total_outstanding)}</Text>
     </View>

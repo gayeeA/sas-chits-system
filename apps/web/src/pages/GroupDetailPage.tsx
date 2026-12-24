@@ -270,6 +270,7 @@ export default function GroupDetailPage() {
           <td className="r"><Money value={t.interest_due} /></td>
           <td className="r">{t.arrears ? <Money value={t.arrears} /> : '—'}</td>
           <td className="r"><div>Gross <Money value={t.current_gross} /></div><div>Dividend −<Money value={t.current_dividend} /></div>
+            <div>Credit applied <Money value={t.current_credit_applied} /></div>
             <div>Balance remaining <Money value={t.current_balance} strong /></div>
             <div>Advance credit <Money value={t.advance_credit} /></div>
             {!t.current_balance && t.due > 0 && <Badge status="PAID" />}</td>

@@ -20,6 +20,8 @@ export type MemberDue = {
   current_balance: number
   current_gross: number
   current_dividend: number
+  /** Credit from an overpaid earlier month applied to the current month (migration 028). */
+  current_credit_applied?: number
   total_outstanding: number
   advance_credit: number
   overdue: number

@@ -100,6 +100,7 @@ export default function DuesScreen({ navigation }: ScreenProps<'Dues'>) {
           {due.total_outstanding > 0 || due.interest_due > 0 ? (
             <Text>Net subscription paid {rupees(Number(due.total_paid) || 0)} · Cash received {rupees(Number(due.total_received) || 0)} · Advance credit {rupees(Number(due.advance_credit) || 0)} · Interest due {rupees(Number(due.interest_due) || 0)} · Previous due {rupees(due.arrears)}
               {'\n'}This month: Gross {rupees(Number(due.current_gross) || 0)} · Dividend {rupees(Number(due.current_dividend) || 0)}
+              {Number(due.current_credit_applied) > 0 ? ` · Credit applied ${rupees(Number(due.current_credit_applied))}` : ''}
               {' · '}Balance remaining {rupees(due.current_balance)}
               {due.overdue > 0 ? `  ·  ${due.overdue_months} month(s) overdue` : ''}</Text>
           ) : (
