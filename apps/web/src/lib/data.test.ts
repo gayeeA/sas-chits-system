@@ -10,6 +10,7 @@ describe('database setup errors', () => {
     expect(message).toContain('015_auction_dividends_fifo_advances.sql')
     expect(message).toContain('016_financial_calculation_guards.sql')
     expect(message).toContain('017_confirmed_member_interest_ledger.sql')
+    expect(message).toContain('030_apply_adjustments_and_bid_prize_payments.sql')
   })
 
   it('preserves unrelated database errors', () => {

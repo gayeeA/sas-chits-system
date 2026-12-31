@@ -27,6 +27,7 @@ import { receiptAdjustmentParts, receiptImageSavedLocation, RECEIPT_SELECT, save
 import { ScreenProps } from "../navigation";
 import { styles as st } from "../styles";
 import ReceiptShareCard from "../ReceiptShareCard";
+import { ADJUSTMENT_FIELDS, adjustmentArgs, adjustmentFormValues, adjustmentProblem } from "../adjustments";
 
 /** Today's receipts with totals by mode, for tallying cash in hand at the end of the day. */
 export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
@@ -42,13 +43,7 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
   const [receiptAction, setReceiptAction] = useState<{ receipt: any; mode: 'edit' | 'delete' } | null>(null);
   const [correctionAmount, setCorrectionAmount] = useState('');
   const [correctionReason, setCorrectionReason] = useState('');
-  const [editAdjustments, setEditAdjustments] = useState({
-    futureArrears: '',
-    futureInterest: '',
-    futurePenalty: '',
-    bpAdjustment: '',
-    agentCommissionAdjustment: '',
-  });
+  const [editAdjustments, setEditAdjustments] = useState<Record<string, string>>({});
   const [correcting, setCorrecting] = useState(false);
   const imageRef = useRef<ViewShotRef>(null);
   const downloadImageRef = useRef<ViewShotRef>(null);
@@ -83,7 +78,7 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
   }, [load]);
 
   const active = rows.filter((r) => r.status === "ACTIVE");
-  const total = active.reduce((s, r) => s + Number(r.total), 0);
+  const total = active.reduce((s, r) => s + Number(r.cash_total), 0);
 
   const q = search.trim().toLowerCase();
   const filteredRows = rows.filter((r) => {
@@ -209,17 +204,9 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
   };
 
   const openReceiptAction = (receipt: any, mode: 'edit' | 'delete') => {
-    const legacy = receipt.legacy_receipt_sources?.[0];
-    const toInput = (v: any) => (Number(v) > 0 ? String(toRupees(Number(v))) : '');
     setReceiptAction({ receipt, mode });
     setCorrectionAmount(String(toRupees(receipt.total)));
-    setEditAdjustments({
-      futureArrears: toInput(receipt.future_arrears ?? legacy?.future_arrears),
-      futureInterest: toInput(receipt.future_interest ?? legacy?.future_interest),
-      futurePenalty: toInput(receipt.future_penalty ?? legacy?.future_penalty),
-      bpAdjustment: toInput(receipt.bp_adjustment ?? legacy?.bp_adjustment),
-      agentCommissionAdjustment: toInput(receipt.agent_commission_adjustment ?? legacy?.agent_commission_adjustment),
-    });
+    setEditAdjustments(adjustmentFormValues(receipt));
     setCorrectionReason('');
   };
 
@@ -234,15 +221,9 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
       Alert.alert('Invalid amount', 'Enter a valid corrected amount greater than zero.');
       return;
     }
-    const adjustments = [
-      toPaise(editAdjustments.futureArrears || 0),
-      toPaise(editAdjustments.futureInterest || 0),
-      toPaise(editAdjustments.futurePenalty || 0),
-      toPaise(editAdjustments.bpAdjustment || 0),
-      toPaise(editAdjustments.agentCommissionAdjustment || 0),
-    ];
-    if (mode === 'edit' && adjustments.some(v => v < 0)) {
-      Alert.alert('Invalid adjustments', 'Adjustment amounts cannot be negative.');
+    const problem = mode === 'edit' ? adjustmentProblem(toPaise(amount), editAdjustments) : '';
+    if (problem) {
+      Alert.alert('Check adjustments', problem);
       return;
     }
     setCorrecting(true);
@@ -259,11 +240,7 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
           p_receipt_id: receipt.id,
           p_new_amount: toPaise(amount),
           p_reason: correctionReason.trim(),
-          p_future_arrears: adjustments[0],
-          p_future_interest: adjustments[1],
-          p_future_penalty: adjustments[2],
-          p_bp_adjustment: adjustments[3],
-          p_agent_commission_adjustment: adjustments[4],
+          ...adjustmentArgs(editAdjustments),
         });
         if (error) throw new Error(error.message);
         const { data: replacement, error: fetchError } = await supabase.from('receipts')
@@ -297,7 +274,7 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
         {PAYMENT_MODES.map((mode) => {
           const modeTotal = active
             .filter((r) => r.mode === mode)
-            .reduce((s, r) => s + Number(r.total), 0);
+            .reduce((s, r) => s + Number(r.cash_total), 0);
           if (modeTotal === 0) return null;
           return (
             <View key={mode} style={st.row}>
@@ -478,16 +455,14 @@ export default function TodayScreen({ navigation }: ScreenProps<"Today">) {
             {receiptAction?.mode === 'edit' && <ScrollView style={{ maxHeight: 280 }}>
               <TextInput style={st.in} placeholder="Correct amount (₹)" keyboardType="decimal-pad"
                 value={correctionAmount} onChangeText={setCorrectionAmount} />
-              <TextInput style={st.in} placeholder="Future arrears (₹)" keyboardType="decimal-pad"
-                value={editAdjustments.futureArrears} onChangeText={v => setEditAdjustments(a => ({ ...a, futureArrears: v }))} />
-              <TextInput style={st.in} placeholder="Future interest (₹)" keyboardType="decimal-pad"
-                value={editAdjustments.futureInterest} onChangeText={v => setEditAdjustments(a => ({ ...a, futureInterest: v }))} />
-              <TextInput style={st.in} placeholder="Future penalty (₹)" keyboardType="decimal-pad"
-                value={editAdjustments.futurePenalty} onChangeText={v => setEditAdjustments(a => ({ ...a, futurePenalty: v }))} />
-              <TextInput style={st.in} placeholder="BP adjustment (₹)" keyboardType="decimal-pad"
-                value={editAdjustments.bpAdjustment} onChangeText={v => setEditAdjustments(a => ({ ...a, bpAdjustment: v }))} />
-              <TextInput style={st.in} placeholder="Agent commission adjustment (₹)" keyboardType="decimal-pad"
-                value={editAdjustments.agentCommissionAdjustment} onChangeText={v => setEditAdjustments(a => ({ ...a, agentCommissionAdjustment: v }))} />
+              <Text style={st.hint}>Adjustments are taken out of the amount; the rest pays the instalment.</Text>
+              {ADJUSTMENT_FIELDS.map(([label, name]) => <View key={name}>
+                <Text style={st.lb}>{label}</Text>
+                <TextInput style={st.in} keyboardType="decimal-pad" value={editAdjustments[name] ?? ''}
+                  onChangeText={v => setEditAdjustments(a => ({ ...a, [name]: v }))} />
+              </View>)}
+              {Number(editAdjustments.othersAdjustment) > 0 && <TextInput style={st.in} placeholder="What is “Others” for?"
+                value={editAdjustments.othersDescription ?? ''} onChangeText={v => setEditAdjustments(a => ({ ...a, othersDescription: v }))} />}
             </ScrollView>}
             <TextInput style={st.in} placeholder="Reason for change" value={correctionReason} onChangeText={setCorrectionReason}
               multiline maxLength={500} />

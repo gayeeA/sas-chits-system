@@ -6,6 +6,9 @@ import { useReceiptView } from '../App'
 import { errorText, fetchAll, must, RECEIPT_SELECT, useAsync, useAuth } from '../lib/data'
 import { Badge, Empty, Money, PageHeader } from '../components/ui'
 import { ErrorMessage, Field, TextArea } from '../components/DataControls'
+import AdjustmentFields from '../components/AdjustmentFields'
+import PaymentBreakdown from '../components/PaymentBreakdown'
+import { adjustmentAmounts, adjustmentProblem, adjustmentRpcArgs, splitPayment } from '../lib/adjustments'
 
 export default function CollectPage() {
   const auth = useAuth()
@@ -47,20 +50,20 @@ export default function CollectPage() {
   const q = search.trim().toLowerCase()
   const matches = q ? (tickets.data ?? []).filter(t => `${t.name} ${t.member_code} ${t.phone ?? ''} ${t.series} #${t.ticket_no}`.toLowerCase().includes(q)).slice(0, 12) : []
   const choose = (id: string) => { setParams({ membership: id }); setSearch('') }
-  const dueNow = quote ? Number(quote.current_due) + Number(quote.arrears_due) : 0
+  const adjustments = adjustmentAmounts(form)
+  const adjustmentsEntered = Object.values(adjustments).some(value => value !== 0)
+  const adjustmentError = amount > 0 ? adjustmentProblem(amount, adjustments) : ''
+  const balanceOf = (match: (row: any) => boolean) => (months.data ?? []).filter(match).reduce((s, row) => s + Number(row.balance), 0)
+  const split = amount > 0 && form.month && months.data && !adjustmentError ? splitPayment({
+    amount, adjustments,
+    currentDue: balanceOf(row => row.month_label === form.month),
+    oldDue: balanceOf(row => row.month_label < form.month && row.due_date <= todayISO()),
+    laterDue: balanceOf(row => row.month_label > form.month && row.due_date <= todayISO()),
+    autoPenalty: Number(quote?.penalty_due) || 0,
+  }) : null
 
   const save = async () => {
-    const adjustments = [
-      toPaise(form.futureArrears || 0),
-      toPaise(form.futureInterest || 0),
-      toPaise(form.futurePenalty || 0),
-      toPaise(form.bpAdjustment || 0),
-      toPaise(form.agentCommissionAdjustment || 0),
-    ]
-    if (adjustments.some(v => v < 0)) {
-      setError('Adjustment amounts cannot be negative.')
-      return
-    }
+    if (adjustmentError) { setError(adjustmentError); return }
     setBusy(true)
     setError('')
     try {
@@ -75,11 +78,7 @@ export default function CollectPage() {
         p_received_by: form.receivedBy?.trim() || auth.displayName,
         p_notes: form.notes?.trim() || null,
         p_receipt_date: form.date || null,
-        p_future_arrears: adjustments[0],
-        p_future_interest: adjustments[1],
-        p_future_penalty: adjustments[2],
-        p_bp_adjustment: adjustments[3],
-        p_agent_commission_adjustment: adjustments[4],
+        ...adjustmentRpcArgs(form),
       }))
       const receipt = must(await supabase.from('receipts').select(RECEIPT_SELECT).eq('id', receiptId).single())
       setForm({ mode: form.mode, date: todayISO(), receivedBy: form.receivedBy })
@@ -94,7 +93,7 @@ export default function CollectPage() {
   }
 
   const todayActive = (today.data ?? []).filter(r => r.status === 'ACTIVE')
-  const byMode = PAYMENT_MODES.map(mode => [mode, todayActive.filter(r => r.mode === mode).reduce((s, r) => s + Number(r.total), 0)] as const)
+  const byMode = PAYMENT_MODES.map(mode => [mode, todayActive.filter(r => r.mode === mode).reduce((s, r) => s + Number(r.cash_total), 0)] as const)
 
   return <>
     <PageHeader title="Record Payment" subtitle="Search the member, check the dues, enter the amount and save." />
@@ -117,9 +116,9 @@ export default function CollectPage() {
         <div className="stats compact">
           <div className="stat"><span className="stat-label">Previous due</span><b className="stat-value">{rupees(ticket.arrears)}</b></div>
           <div className="stat"><span className="stat-label">{monthName(ticket.current_month)} due</span><b className="stat-value">{rupees(ticket.current_balance)}</b>
-            <span className="stat-hint">Instalment {rupees(ticket.due)} · paid {rupees(ticket.paid)}</span></div>
+            <span className="stat-hint">Instalment {rupees(ticket.due)} · paid {rupees(ticket.paid)}{Number(ticket.current_credit_applied) > 0 && <> · reduced by advance {rupees(Number(ticket.current_credit_applied))}</>}</span></div>
           <div className="stat"><span className="stat-label">Advance credit</span><b className="stat-value">{rupees(Number(ticket.advance_credit) || 0)}</b></div>
-          <div className="stat"><span className="stat-label">Separate interest due</span><b className="stat-value">{rupees(Number(ticket.interest_due) || 0)}</b><span className="stat-hint">Not included in this subscription receipt</span></div>
+          <div className="stat"><span className="stat-label">Separate interest due</span><b className="stat-value">{rupees(Number(ticket.interest_due) || 0)}</b><span className="stat-hint">If collected now, enter it under Interest below</span></div>
           <div className={`stat ${ticket.total_outstanding ? 'bad' : 'good'}`}><span className="stat-label">Total outstanding</span><b className="stat-value">{rupees(ticket.total_outstanding)}</b>
             {ticket.overdue_months > 0 && <span className="stat-hint">{ticket.overdue_months} month(s) overdue</span>}</div>
         </div>
@@ -151,30 +150,22 @@ export default function CollectPage() {
           {form.mode === 'Cheque' && <Field label="Cheque date" name="refDate" values={form} setValues={setForm} type="date" />}
           <Field label="Received by" name="receivedBy" values={form} setValues={setForm} placeholder={auth.displayName} />
         </div>
-        <details style={{ marginTop: 12 }}>
-          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Adjustments (optional — audit reference only)</summary>
-          <div className="grid" style={{ marginTop: 10 }}>
-            <Field label="Future arrears (₹)" name="futureArrears" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-            <Field label="Future interest (₹)" name="futureInterest" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-            <Field label="Future penalty (₹)" name="futurePenalty" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-            <Field label="BP adjustment (₹)" name="bpAdjustment" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-            <Field label="Agent commission adjustment (₹)" name="agentCommissionAdjustment" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-          </div>
-          <p className="muted small">Recorded for audit reference alongside the receipt without changing the cash total or ledger balances.</p>
-        </details>
+        <h3>Adjustments (optional)</h3>
+        <p className="muted small">Enter what is included in the amount received. These are taken out first and the rest pays the instalment.</p>
+        <div className="grid"><AdjustmentFields values={form} setValues={setForm} /></div>
+        {(amount > 0 || adjustmentsEntered) && form.month && <div className="quote" aria-live="polite">
+          <b>Calculation before saving ({monthName(form.month)})</b>
+          {amount <= 0 ? <div>Enter the amount received to see the calculation.</div>
+            : adjustmentError ? <ErrorMessage>{adjustmentError}</ErrorMessage>
+            : split ? <PaymentBreakdown amount={amount} adjustments={adjustments} split={split} month={monthName(form.month)} othersLabel={form.othersDescription} />
+            : months.error ? <ErrorMessage>{months.error}</ErrorMessage> : <div>Loading dues…</div>}
+          {split && split.future > 0 && <div className="warn-text">{rupees(split.future)} will reduce the next month's due.</div>}
+          {quote && <div className="muted small">Dividend for this month: {rupees(quote.dividend_allowed)}{quote.dividend_forfeited > 0 && <> · forfeited (late): {rupees(quote.dividend_forfeited)}</>}</div>}
+        </div>}
         <div className="grid"><TextArea label="Notes (optional)" name="notes" values={form} setValues={setForm} /></div>
 
-        {quote && <div className="quote">
-          <b>How this payment will be applied ({monthName(form.month)})</b>
-          <div>Oldest due first: {rupees(quote.arrears_due)} → this month: {rupees(quote.current_due)} · upcoming instalments (not prepaid): {rupees(quote.future_due)}
-            {quote.penalty_due > 0 && <> → penalty: {rupees(quote.penalty_due)}</>}</div>
-          <div>Dividend for this month: {rupees(quote.dividend_allowed)}{quote.dividend_forfeited > 0 && <> · <span className="warn-text">forfeited (late): {rupees(quote.dividend_forfeited)}</span></>}</div>
-          {amount > 0 && <div>After this payment, still pending: <b>{rupees(Math.max(dueNow - amount, 0))}</b>
-            {amount > dueNow + Number(quote.penalty_due) && <span className="warn-text"> · {rupees(amount - dueNow - Number(quote.penalty_due))} beyond due instalments and charges will be kept as advance credit</span>}</div>}
-        </div>}
-
         <div className="bar">
-          <button className="pri big-btn" disabled={busy || !form.month || amount <= 0 || (form.date && form.date > todayISO())} onClick={save}>
+          <button className="pri big-btn" disabled={busy || !form.month || amount <= 0 || !!adjustmentError || (form.date && form.date > todayISO())} onClick={save}>
             {busy ? 'Saving…' : `Save ${amount > 0 ? rupees(amount) : ''} & show receipt`}
           </button>
           <ErrorMessage>{error}</ErrorMessage>
@@ -184,7 +175,7 @@ export default function CollectPage() {
 
     <section className="card">
       <div className="card-head"><h3>Today's collection · {formatDate(todayISO())}</h3>
-        <b>{rupees(todayActive.reduce((s, r) => s + Number(r.total), 0))}</b></div>
+        <b>{rupees(todayActive.reduce((s, r) => s + Number(r.cash_total), 0))}</b></div>
       <div className="mode-totals">{byMode.map(([mode, total]) => <span key={mode}>{mode}: <b>{rupees(total)}</b></span>)}</div>
       {today.data?.length ? <div className="table-wrap"><table>
         <thead><tr><th>Receipt</th><th>Member</th><th>Group</th><th>Mode</th><th>By</th><th className="r">Amount</th></tr></thead>

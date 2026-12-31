@@ -107,14 +107,14 @@ async function build(type: string, f: { from: string; to: string; month: string;
     if (f.groupId) q = q.eq('memberships.group_id', f.groupId)
     return q
   })).map(r => ({ ...r, member_name: r.memberships?.customers?.name, member_code: r.memberships?.customers?.member_code, series: r.memberships?.chit_groups?.series, ticket_no: r.memberships?.ticket_no }))
-  const modeSummary = (rows: any[], key = 'total') => PAYMENT_MODES.map(m => [m, rows.filter(r => r.mode === m).reduce((s, r) => s + Number(r[key]), 0)] as [string, number]).filter(([, v]) => v > 0)
+  const modeSummary = (rows: any[], key = 'cash_total') => PAYMENT_MODES.map(m => [m, rows.filter(r => r.mode === m).reduce((s, r) => s + Number(r[key]), 0)] as [string, number]).filter(([, v]) => v > 0)
 
   switch (type) {
     case 'period_summary': {
       const keys = bucketsBetween(f.from, f.to, f.bucket)
       if (keys.length > 400) return { rows: [], columns: [], note: 'Too many rows. Choose a shorter period or group by week or month.' }
       const [rec, pay, txns] = await Promise.all([
-        fetchAll(() => supabase.from('receipts').select('receipt_date,mode,total').eq('status', 'ACTIVE').gte('receipt_date', f.from).lte('receipt_date', f.to)),
+        fetchAll(() => supabase.from('receipts').select('receipt_date,mode,cash_total').eq('status', 'ACTIVE').gte('receipt_date', f.from).lte('receipt_date', f.to)),
         fetchAll(() => supabase.from('payouts').select('payout_date,net_payout').eq('status', 'ACTIVE').gte('payout_date', f.from).lte('payout_date', f.to)),
         fetchAll(() => supabase.from('business_transactions').select('txn_date,kind,amount').eq('status', 'ACTIVE').gte('txn_date', f.from).lte('txn_date', f.to)),
       ])
@@ -122,11 +122,11 @@ async function build(type: string, f: { from: string; to: string; month: string;
       const rows = keys.map(key => {
         const r = rec.filter(x => bucketKey(x.receipt_date, f.bucket) === key)
         const t = txns.filter(x => bucketKey(x.txn_date, f.bucket) === key)
-        const collected = sum(r, 'total')
+        const collected = sum(r, 'cash_total')
         const payouts = sum(pay.filter(x => bucketKey(x.payout_date, f.bucket) === key), 'net_payout')
         const expenses = sum(t.filter(x => x.kind === 'EXPENSE'), 'amount')
         const income = sum(t.filter(x => x.kind === 'INCOME'), 'amount')
-        const mode = (m: string) => sum(r.filter(x => x.mode === m), 'total')
+        const mode = (m: string) => sum(r.filter(x => x.mode === m), 'cash_total')
         return { period: bucketLabel(key, f.bucket), receipts: r.length, collected, cash: mode('Cash'), upi: mode('UPI'), bank: mode('Bank Transfer'),
           cheque: mode('Cheque'), payouts, expenses, income, net: collected + income - payouts - expenses }
       })
@@ -149,7 +149,7 @@ async function build(type: string, f: { from: string; to: string; month: string;
           { label: 'Month', get: r => monthName(r.month_label) }, { label: 'Mode', get: r => r.mode }, { label: 'Reference', get: r => r.ref_no },
           { label: 'Arrears', get: r => r.arrears, money: true }, { label: 'Current', get: r => r.cur, money: true },
           { label: 'Advance/other', get: r => r.future + r.others, money: true }, { label: 'Penalty', get: r => r.penalty, money: true },
-          { label: 'Total', get: r => r.total, money: true },
+          { label: 'Total', get: r => r.total, money: true }, { label: 'Cash received', get: r => r.cash_total, money: true },
         ],
       }
     }
@@ -177,10 +177,10 @@ async function build(type: string, f: { from: string; to: string; month: string;
       const rows = groups.map(g => {
         const i = inst.filter(x => x.group_id === g.id)
         const r = rec.filter(x => x.memberships?.group_id === g.id)
-        const mode = (m: string) => r.filter(x => x.mode === m).reduce((s, x) => s + Number(x.total), 0)
+        const mode = (m: string) => r.filter(x => x.mode === m).reduce((s, x) => s + Number(x.cash_total), 0)
         return {
           series: g.series, name: g.name, expected: i.reduce((s, x) => s + Number(x.amount_due), 0), paid: i.reduce((s, x) => s + Math.min(Number(x.paid), Number(x.amount_due)), 0),
-          balance: i.reduce((s, x) => s + Number(x.balance), 0), received: r.reduce((s, x) => s + Number(x.total), 0),
+          balance: i.reduce((s, x) => s + Number(x.balance), 0), received: r.reduce((s, x) => s + Number(x.cash_total), 0),
           cash: mode('Cash'), upi: mode('UPI'), bank: mode('Bank Transfer'), cheque: mode('Cheque'),
         }
       })
@@ -268,7 +268,7 @@ async function build(type: string, f: { from: string; to: string; month: string;
         fetchAll(() => supabase.from('business_transactions').select('kind,category,amount').eq('status', 'ACTIVE').gte('txn_date', f.from).lte('txn_date', f.to)),
       ])
       const rows: any[] = [
-        { section: 'Money in', item: 'Collections from members', amount_in: rec.reduce((s, r) => s + Number(r.total), 0), amount_out: 0 },
+        { section: 'Money in', item: 'Collections from members', amount_in: rec.reduce((s, r) => s + Number(r.cash_total), 0), amount_out: 0 },
         ...groupBy(txns.filter(t => t.kind === 'INCOME'), 'category').map(([category, amount]) => ({ section: 'Money in', item: `Other income: ${category}`, amount_in: amount, amount_out: 0 })),
         { section: 'Money out', item: 'Payouts to winners', amount_in: 0, amount_out: pay.reduce((s, p) => s + Number(p.net_payout), 0) },
         ...groupBy(txns.filter(t => t.kind === 'EXPENSE'), 'category').map(([category, amount]) => ({ section: 'Money out', item: `Expense: ${category}`, amount_in: 0, amount_out: amount })),
@@ -332,7 +332,7 @@ async function exportEverything(from: string, to: string, progress: (s: string) 
       { label: 'Month', value: r => r.month_label }, { label: 'Mode', value: r => r.mode }, { label: 'Reference', value: r => r.ref_no },
       { label: 'Arrears (₹)', value: r => R(r.arrears) }, { label: 'Current (₹)', value: r => R(r.cur) },
       { label: 'Advance/other (₹)', value: r => R(r.future + r.others) }, { label: 'Penalty (₹)', value: r => R(r.penalty) },
-      { label: 'Total (₹)', value: r => R(r.total) }, { label: 'Status', value: r => r.status }, { label: 'Cancel reason', value: r => r.cancelled_reason },
+      { label: 'Total (₹)', value: r => R(r.total) }, { label: 'Cash received (₹)', value: r => R(r.cash_total) }, { label: 'Status', value: r => r.status }, { label: 'Cancel reason', value: r => r.cancelled_reason },
       { label: 'Received by', value: r => r.received_by }] },
     { name: 'Auctions', rows: auctions, columns: [
       { label: 'Group', value: a => a.chit_groups?.series }, { label: 'Month', value: a => a.month_label }, { label: 'Date', value: a => a.auction_date },

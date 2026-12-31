@@ -62,11 +62,11 @@ export default function MemberDetailPage() {
   const outstanding = tickets.reduce((s, t) => s + Number(t.total_outstanding), 0)
   const previous = tickets.reduce((s, t) => s + Number(t.arrears), 0)
   const current = tickets.reduce((s, t) => s + Number(t.current_balance), 0)
-  const totalPaid = receipts.filter(r => r.status === 'ACTIVE').reduce((s, r) => s + Number(r.total), 0)
+  const totalPaid = receipts.filter(r => r.status === 'ACTIVE').reduce((s, r) => s + Number(r.cash_total), 0)
   const subscriptionApplied = tickets.reduce((s, t) => s + Number(t.subscription_paid ?? 0), 0)
   const reversedChargeIds = new Set(interestReversals.map((r: any) => r.charge_id))
   const activeInterestCharges = interestCharges.filter((c: any) => !reversedChargeIds.has(c.id))
-  const interestDue = activeInterestCharges.reduce((s: number, c: any) => s + Number(c.amount), 0)
+  const interestDue = tickets.reduce((s, t) => s + Number(t.interest_due), 0)
   const reverseInterestCharge = async (chargeId: string) => {
     const reason = window.prompt('Reverse this interest charge? Enter the reason:')
     if (!reason?.trim()) return

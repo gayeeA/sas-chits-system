@@ -4,38 +4,30 @@ import { supabase } from '../supabase'
 
 export const RECEIPT_SELECT = '*, memberships(ticket_no, customers(name,phone,member_code), chit_groups(series,name)), payment_allocations(id,amount,allocation_type,installments(month_label)), legacy_receipt_sources(paper_receipt_no,paper_book,source_file,future_arrears,future_interest,future_penalty,bp_adjustment,agent_commission_adjustment), cheque_tracking(clearance_status,notes,updated_at), receipt_scan_attachments(id,object_path,recognized_text,created_at), future_arrears, future_interest, future_penalty, bp_adjustment, agent_commission_adjustment'
 
-export type ReceiptAdjustments = {
-  future_arrears: number
-  future_interest: number
-  future_penalty: number
-  bp_adjustment: number
-  agent_commission_adjustment: number
-}
-
-export const ADJUSTMENT_LABELS: Array<[keyof ReceiptAdjustments, string]> = [
-  ['future_arrears', 'Future arrears'],
-  ['future_interest', 'Future interest'],
-  ['future_penalty', 'Future penalty'],
+const ADJUSTMENT_LABELS = [
+  ['future_adjustment', 'Future'],
+  ['future_arrears', 'Arrears'],
+  ['future_penalty', 'Penalty'],
+  ['future_interest', 'Interest'],
   ['bp_adjustment', 'BP adj.'],
-  ['agent_commission_adjustment', 'Agent commission adj.'],
-]
+  ['agent_commission_adjustment', 'Agent commission'],
+  ['others_adjustment', 'Others'],
+] as const
+export type ReceiptAdjustments = Record<typeof ADJUSTMENT_LABELS[number][0], number>
 
 export function receiptAdjustments(receipt: any): ReceiptAdjustments {
   const legacy = receipt?.legacy_receipt_sources?.[0]
-  return {
-    future_arrears: Number(receipt?.future_arrears ?? legacy?.future_arrears ?? 0) || 0,
-    future_interest: Number(receipt?.future_interest ?? legacy?.future_interest ?? 0) || 0,
-    future_penalty: Number(receipt?.future_penalty ?? legacy?.future_penalty ?? 0) || 0,
-    bp_adjustment: Number(receipt?.bp_adjustment ?? legacy?.bp_adjustment ?? 0) || 0,
-    agent_commission_adjustment: Number(receipt?.agent_commission_adjustment ?? legacy?.agent_commission_adjustment ?? 0) || 0,
-  }
+  return Object.fromEntries(ADJUSTMENT_LABELS.map(([key]) =>
+    [key, Number(receipt?.[key] ?? legacy?.[key] ?? 0) || 0])) as ReceiptAdjustments
 }
 
+/** Adjustment summary. Receipts from before migration 030 only noted them, without changing the split. */
 export function receiptAdjustmentParts(receipt: any): string[] {
   const adj = receiptAdjustments(receipt)
-  return ADJUSTMENT_LABELS
+  const parts = ADJUSTMENT_LABELS
     .filter(([key]) => adj[key] > 0)
-    .map(([key, label]) => `${label} ${rupees(adj[key])}`)
+    .map(([key, label]) => `${label}${key === 'others_adjustment' && receipt.others_description ? ` (${receipt.others_description})` : ''} ${rupees(adj[key])}`)
+  return parts.length && !receipt.adjustments_applied ? ['Note only', ...parts] : parts
 }
 
 /** Throws the Supabase error so callers can use try/catch or useAsync. */
@@ -45,7 +37,7 @@ export function must<T>(result: { data: T; error: { message: string } | null }):
 }
 
 /** Unique column of each view (tables use `id`). */
-const UNIQUE_KEY: Record<string, string> = { member_outstanding: 'membership_id', installment_status: 'installment_id' }
+const UNIQUE_KEY: Record<string, string> = { member_outstanding: 'membership_id', installment_status: 'installment_id', payout_receipts: 'receipt_id' }
 
 /**
  * Supabase returns at most 1000 rows per request, so reports and backups page through everything.
@@ -126,7 +118,7 @@ export const errorText = (e: unknown) => {
       ? e.message
       : String(e)
   if (/PGRST202|PGRST205|schema cache|could not find (?:the )?(?:table|view|function|relation)/i.test(message)) {
-    return 'The Supabase database is missing objects required by this app. Run migrations 002_admin_features.sql through 011_merge_duplicate_members.sql, then 012_multiple_tickets_per_member.sql, 013_auction_and_ticket_edits.sql, 014_dues_display_breakdown.sql, 015_auction_dividends_fifo_advances.sql, 016_financial_calculation_guards.sql, and 017_confirmed_member_interest_ledger.sql in order after the base schema. Do not rerun schema.sql on a database with financial records.'
+    return 'The Supabase database is missing objects required by this app. Run migrations 002_admin_features.sql through 011_merge_duplicate_members.sql, then 012_multiple_tickets_per_member.sql, 013_auction_and_ticket_edits.sql, 014_dues_display_breakdown.sql, 015_auction_dividends_fifo_advances.sql, 016_financial_calculation_guards.sql, and 017_confirmed_member_interest_ledger.sql through 030_apply_adjustments_and_bid_prize_payments.sql in order after the base schema. Do not rerun schema.sql on a database with financial records.'
   }
   if (/row-level security/i.test(message)) return 'You do not have permission for this action. Ask the owner.'
   if (/violates foreign key/i.test(message)) return 'This record is linked to other records and cannot be removed.'

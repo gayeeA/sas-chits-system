@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../supabase'
-import { amountInWords, COMPANY, formatDate, monthName, PAYMENT_MODES, rupees, toPaise, toRupees, todayISO } from '../chit'
+import { amountInWords, COMPANY, formatDate, gstOnCommission, gstPct, monthName, PAYMENT_MODES, rupees, toPaise, toRupees, todayISO } from '../chit'
 import { csvRupees, errorText, fetchAll, must, useAsync, useAuth } from '../lib/data'
-import { Badge, Empty, ExportButton, Loading, Modal, Money, PageHeader, Tabs } from '../components/ui'
+import { Badge, ConfirmModal, Empty, ExportButton, Loading, Modal, Money, PageHeader, Tabs } from '../components/ui'
 import { ErrorMessage, Field, TextArea } from '../components/DataControls'
 import { downloadXlsx } from '../lib/excel'
 import { buildPrizeMoneyReport, PrizeReportRow } from '../lib/prizeMoneyReport'
@@ -34,20 +34,32 @@ export default function PayoutsPage() {
   const [groupId, setGroupId] = useState('')
   const [voucher, setVoucher] = useState<any>(null)
   const [error, setError] = useState('')
+  const [marking, setMarking] = useState<any>(null)
+  const [markBusy, setMarkBusy] = useState(false)
 
   const { data, error: loadError, loading, reload } = useAsync(async () => {
-    const [auctions, payouts, groups] = await Promise.all([
+    const [auctions, payouts, groups, winnerDues, links] = await Promise.all([
       fetchAll(() => supabase.from('auctions').select('*, chit_groups(series,chit_value,rule_config), memberships!auctions_winner_membership_fkey(id, ticket_no, customers(name, member_code))').not('winner_membership', 'is', null).order('month_label')),
       fetchAll(() => supabase.from('payouts').select(PAYOUT_SELECT).order('voucher_no', { ascending: false })),
       fetchAll(() => supabase.from('chit_groups').select('id,series').order('series')),
+      fetchAll(() => supabase.from('installment_status').select('installment_id,membership_id,month_label,balance').eq('prized', true).gt('balance', 0)),
+      fetchAll(() => supabase.from('payout_receipts').select('payout_id,receipts(bp_adjustment,status)')),
     ])
-    return { auctions, payouts, groups }
+    return { auctions, payouts, groups, winnerDues, links }
   }, [])
 
   const activeFor = (id: string) => data?.payouts.find(p => p.auction_id === id && p.status === 'ACTIVE')
   const pending = (data?.auctions ?? []).filter(a => !activeFor(a.id) && (!groupId || a.group_id === groupId))
   const history = (data?.payouts ?? []).filter(p => !groupId || p.group_id === groupId)
   const selected = data?.auctions.find(a => a.id === auctionId)
+  // Payouts saved before instalments were deducted automatically: money was held back,
+  // but the winner's month may still show as unpaid.
+  const unmarked = history.filter(p => p.status === 'ACTIVE' && !p.instalment_deduction && !p.gst_amount && p.other_deductions > 0).flatMap(p => {
+    const due = data?.winnerDues.find(d => d.membership_id === p.membership_id && d.month_label === p.auctions?.month_label)
+    const used = (data?.links ?? []).filter(l => l.payout_id === p.id && l.receipts?.status === 'ACTIVE').reduce((s, l) => s + Number(l.receipts.bp_adjustment), 0)
+    const amount = Math.min(Number(due?.balance ?? 0), Number(p.other_deductions) - used)
+    return amount > 0 ? [{ payout: p, balance: Number(due.balance), amount }] : []
+  })
   const reportAuctions = (data?.auctions ?? []).filter(a =>
     a.winner_membership && (!groupId || a.group_id === groupId))
   const { paid: paidReportRows, unpaid: unpaidReportRows } =
@@ -61,6 +73,25 @@ export default function PayoutsPage() {
       ])
     } catch (e) {
       setError(`Could not create the prize money Excel report: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  const markMonthPaid = async () => {
+    setMarkBusy(true)
+    setError('')
+    try {
+      must(await supabase.rpc('record_payment', {
+        p_membership_id: marking.payout.membership_id, p_month_label: marking.payout.auctions.month_label,
+        p_amount: marking.amount, p_mode: 'Bid Prize', p_receipt_date: marking.payout.payout_date,
+        p_received_by: auth.displayName, p_notes: `Paid from the bid prize (voucher ${marking.payout.voucher_no})`,
+        p_bp_adjustment: marking.amount,
+      }))
+      setMarking(null)
+      await reload()
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setMarkBusy(false)
     }
   }
 
@@ -107,6 +138,18 @@ export default function PayoutsPage() {
             <td>{auth.isManager && <button className="small pri" onClick={() => setParams({ auction: a.id })}>Record payout</button>}</td>
           </tr>)}</tbody></table></div> : <Empty>All winners have been paid.</Empty>}
       </section>
+      {auth.isManager && unmarked.length > 0 && <section className="card">
+        <h3>Old payouts to check ({unmarked.length})</h3>
+        <p className="muted small">Money was deducted from these prizes, but the winner's month still shows a balance. If the deduction included the instalment, mark the month paid. No cash is added to collections.</p>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Voucher</th><th>Member</th><th>Group / month</th><th className="r">Deducted</th><th className="r">Month balance</th><th /></tr></thead>
+          <tbody>{unmarked.map(row => <tr key={row.payout.id}>
+            <td>{row.payout.voucher_no}</td><td>{row.payout.memberships?.customers?.name} <span className="muted small">#{row.payout.memberships?.ticket_no}</span></td>
+            <td>{row.payout.chit_groups?.series} · {monthName(row.payout.auctions?.month_label)}</td>
+            <td className="r"><Money value={row.payout.other_deductions} /></td><td className="r"><Money value={row.balance} /></td>
+            <td><button className="small pri" onClick={() => { setError(''); setMarking(row) }}>Mark {rupees(row.amount)} paid</button></td>
+          </tr>)}</tbody></table></div>
+      </section>}
       <section className="card">
         <h3>Payout history</h3>
         {history.length ? <div className="table-wrap"><table>
@@ -154,6 +197,11 @@ export default function PayoutsPage() {
         </section>
       </div>}
     </>}
+    {marking && <ConfirmModal title="Mark month paid from bid prize?"
+      message={`${marking.payout.memberships?.customers?.name} (${marking.payout.chit_groups?.series} #${marking.payout.memberships?.ticket_no}): record ${rupees(marking.amount)} for ${monthName(marking.payout.auctions?.month_label)} as paid from voucher ${marking.payout.voucher_no}? The voucher itself does not change.`}
+      confirmLabel="Mark paid" busy={markBusy} error={error}
+      onCancel={() => { if (!markBusy) setMarking(null) }}
+      onConfirm={() => { void markMonthPaid() }} />}
     {selected && view === 'payouts' && <Modal title="Record payout" wide onClose={() => setParams({})}>
       <PayoutForm auction={selected} onSaved={async payout => { setParams({}); await reload(); setVoucher(payout) }} />
     </Modal>}
@@ -191,29 +239,53 @@ function PrizeReportTotals({ rows }: { rows: PrizeReportRow[] }) {
 }
 
 function PayoutForm({ auction, onSaved }: { auction: any; onSaved: (payout: any) => void }) {
+  const pct = gstPct(auction.chit_groups)
   const [form, setForm] = useState<any>({
-    other: '', mode: 'Bank Transfer', date: todayISO(),
+    other: '', mode: 'Bank Transfer', date: todayISO(), gst: toRupees(gstOnCommission(Number(auction.commission) || 0, pct)),
   })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const dues = useAsync(async () => (await supabase.from('member_outstanding').select('total_outstanding').eq('membership_id', auction.winner_membership).maybeSingle().then(must)) as any, [auction.id])
+  const dues = useAsync(async () => {
+    const [months, receipts] = await Promise.all([
+      fetchAll(() => supabase.from('installment_status').select('installment_id,month_label,due_date,balance').eq('membership_id', auction.winner_membership)),
+      fetchAll(() => supabase.from('receipts').select('id,bp_adjustment,payout_receipts(payouts(status))').eq('membership_id', auction.winner_membership)
+        .eq('status', 'ACTIVE').eq('adjustments_applied', true).gt('bp_adjustment', 0)),
+    ])
+    const sum = (rows: any[], key: string) => rows.reduce((s, r) => s + Number(r[key]), 0)
+    return {
+      month: sum(months.filter(m => m.month_label === auction.month_label), 'balance'),
+      other: sum(months.filter(m => m.month_label !== auction.month_label && m.due_date <= todayISO()), 'balance'),
+      // BP adjustments already entered on Record Payment and not yet taken from a payout.
+      adjusted: sum(receipts.filter(r => !r.payout_receipts?.some((l: any) => l.payouts?.status === 'ACTIVE')), 'bp_adjustment'),
+    }
+  }, [auction.id])
   const gross = Number(auction.chit_groups?.chit_value ?? 0)
   const commission = 0
+  const monthDue = dues.data?.month ?? 0
+  const instalment = form.instalment === undefined ? monthDue : toPaise(form.instalment)
+  const adjusted = dues.data?.adjusted ?? 0
+  const gst = toPaise(form.gst)
   const other = toPaise(form.other)
-  const net = gross - auction.discount_bid - commission - other
+  const deductions = instalment + adjusted + gst + other
+  const net = gross - auction.discount_bid - commission - deductions
+  const tooMuch = Boolean(dues.data) && instalment > monthDue + dues.data!.other
+  const problem = dues.error || (Math.min(instalment, gst, other) < 0 ? 'Deductions cannot be negative.'
+    : tooMuch ? 'The instalment deduction is more than this member owes.'
+      : net < 0 ? 'Deductions are more than the gross amount.' : error)
 
   const save = async () => {
     setBusy(true)
+    setError('')
     try {
-      const payout = must(await supabase.from('payouts').insert({
-        auction_id: auction.id, membership_id: auction.winner_membership, group_id: auction.group_id,
-        gross_amount: gross, bid_discount: auction.discount_bid, commission, other_deductions: other,
-        deduction_notes: form.deductionNotes?.trim() || null, mode: form.mode, payout_date: form.date,
-        bank: form.bank?.trim() || null, ref_no: form.ref?.trim() || null, notes: form.notes?.trim() || null,
-      }).select(PAYOUT_SELECT).single())
-      onSaved(payout)
+      const id = must(await supabase.rpc('record_payout', {
+        p_auction_id: auction.id, p_instalment: instalment, p_already_adjusted: adjusted, p_gst: gst, p_other: other,
+        p_deduction_notes: form.deductionNotes?.trim() || null, p_mode: form.mode, p_payout_date: form.date,
+        p_bank: form.mode === 'Cash' ? null : form.bank?.trim() || null, p_ref_no: form.mode === 'Cash' ? null : form.ref?.trim() || null,
+        p_notes: form.notes?.trim() || null,
+      }))
+      onSaved(must(await supabase.from('payouts').select(PAYOUT_SELECT).eq('id', id).single()))
     } catch (e) {
-      setError(/payouts_one_active/.test(String(e)) ? 'This auction already has a payout.' : errorText(e))
+      setError(/payouts_one_active/.test(errorText(e)) ? 'This auction already has a payout.' : errorText(e))
     } finally {
       setBusy(false)
     }
@@ -221,22 +293,25 @@ function PayoutForm({ auction, onSaved }: { auction: any; onSaved: (payout: any)
 
   return <div className="form">
     <p><b>#{auction.memberships?.ticket_no} {auction.memberships?.customers?.name}</b> ({auction.memberships?.customers?.member_code}) · {auction.chit_groups?.series} · {monthName(auction.month_label)}</p>
-    {dues.data?.total_outstanding > 0 && <p className="warn-text">This member has {rupees(dues.data.total_outstanding)} pending dues.{' '}
-      <button className="small" onClick={() => setForm({ ...form, other: toRupees(dues.data.total_outstanding), deductionNotes: 'Pending dues adjusted' })}>Deduct from payout</button>
-      <br /><small>If you deduct dues here, also record that amount on Record Payment so the member's account shows it as paid.</small></p>}
+    {(dues.data?.other ?? 0) > 0 && <p className="warn-text">This member also has {rupees(dues.data!.other)} of other pending dues.{' '}
+      <button className="small" onClick={() => setForm({ ...form, instalment: toRupees(monthDue + dues.data!.other) })}>Deduct those too</button></p>}
     <div className="grid">
       <label><span>Gross chit amount (₹)</span><input value={toRupees(gross)} readOnly /></label>
       <label>Bid / discount (₹)<input value={toRupees(auction.discount_bid)} disabled /></label>
       <label><span>Commission deducted (₹)</span><input value={toRupees(commission)} readOnly />
         <small>Commission is taken from the bid discount pool; it is not deducted from the prize payout again.</small></label>
+      <Field label={`${monthName(auction.month_label)} instalment (₹)`} name="instalment" values={{ instalment: form.instalment ?? toRupees(monthDue) }}
+        setValues={values => setForm({ ...form, instalment: values.instalment })} type="number" min={0} disabled={!dues.data}
+        hint={adjusted > 0 ? `${rupees(adjusted)} more was already adjusted on Record Payment and is deducted too.` : 'Marked paid automatically when you save. Clear it if the member pays separately.'} />
+      <Field label={`GST (${pct}% of commission) (₹)`} name="gst" values={form} setValues={setForm} type="number" min={0} />
       <Field label="Other deductions (₹)" name="other" values={form} setValues={setForm} type="number" />
-      <Field label="Deduction details" name="deductionNotes" values={form} setValues={setForm} placeholder="e.g. documentation, pending dues" />
+      <Field label="Deduction details" name="deductionNotes" values={form} setValues={setForm} placeholder="e.g. documentation" />
     </div>
     <div className="calc"><table><tbody>
       <tr><td>Gross chit amount</td><td className="r">{rupees(gross)}</td></tr>
       <tr><td>− Bid / discount</td><td className="r">{rupees(auction.discount_bid)}</td></tr>
       {commission > 0 && <tr><td>− Commission</td><td className="r">{rupees(commission)}</td></tr>}
-      {other > 0 && <tr><td>− Other deductions</td><td className="r">{rupees(other)}</td></tr>}
+      {deductions > 0 && <tr><td>− Other deductions</td><td className="r">{rupees(deductions)}</td></tr>}
       <tr className="total"><td>Net payout</td><td className="r">{rupees(net)}</td></tr>
     </tbody></table></div>
     <div className="mode-picker" role="radiogroup" aria-label="Payment method">{PAYMENT_MODES.map(mode =>
@@ -247,8 +322,8 @@ function PayoutForm({ auction, onSaved }: { auction: any; onSaved: (payout: any)
       {form.mode !== 'Cash' && <Field label={form.mode === 'Cheque' ? 'Cheque number' : 'Reference / UTR'} name="ref" values={form} setValues={setForm} />}
     </div>
     <div className="grid"><TextArea label="Notes" name="notes" values={form} setValues={setForm} /></div>
-    <div className="bar"><button className="pri" disabled={busy || net < 0 || gross <= 0 || form.date > todayISO()} onClick={save}>{busy ? 'Saving…' : `Save payout of ${rupees(Math.max(net, 0))}`}</button>
-      <ErrorMessage>{net < 0 ? 'Deductions are more than the gross amount.' : error}</ErrorMessage></div>
+    <div className="bar"><button className="pri" disabled={busy || !dues.data || Math.min(instalment, gst, other) < 0 || tooMuch || net < 0 || gross <= 0 || !form.date || form.date > todayISO()} onClick={save}>{busy ? 'Saving…' : `Save payout of ${rupees(Math.max(net, 0))}`}</button>
+      <ErrorMessage>{problem}</ErrorMessage></div>
   </div>
 }
 

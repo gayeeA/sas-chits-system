@@ -1,7 +1,7 @@
 import { forwardRef } from 'react'
 import { Image, Text, View, useWindowDimensions } from 'react-native'
 import ViewShot, { ViewShotRef } from 'react-native-view-shot'
-import { amountInWords, COMPANY, formatDate, monthName, rupees } from './chit'
+import { amountInWords, bidPrizePart, COMPANY, formatDate, monthName, rupees } from './chit'
 
 const ReceiptShareCard = forwardRef<ViewShotRef, { receipt: any }>(function ReceiptShareCard({ receipt }, ref) {
   const { width: windowWidth } = useWindowDimensions()
@@ -40,14 +40,16 @@ const ReceiptShareCard = forwardRef<ViewShotRef, { receipt: any }>(function Rece
         {row('Arrears', rupees(receipt.arrears || 0))}
         {row('Future / advance credit', rupees(receipt.future || 0))}
         {row('Interest / Penalty', rupees(receipt.penalty || 0))}
-        {row('Others', rupees(receipt.others || 0))}
+        {row(receipt.others_description ? `Others (${receipt.others_description})` : 'Others', rupees(receipt.others || 0))}
         {row('TOTAL', rupees(receipt.total || 0), true)}
+        {bidPrizePart(receipt) > 0 && row('Paid from bid prize (not cash)', rupees(bidPrizePart(receipt)))}
       </View>
       <View style={{ padding: 7, borderBottomWidth: 1, borderColor: '#222' }}><Text style={{ color: '#111', fontSize: 9 }}>In words: <Text style={{ fontWeight: '700' }}>{amountInWords(receipt.total || 0)}</Text></Text></View>
       <View style={{ padding: 7, borderBottomWidth: 1, borderColor: '#222' }}>
         <Text style={{ color: '#111', fontSize: 9 }}>Dividends — Allowed: {receipt.dividend_allowed ? rupees(receipt.dividend_allowed) : '—'} · Forfeited: {receipt.dividend_forfeited ? rupees(receipt.dividend_forfeited) : '—'}</Text>
         <Text style={{ color: '#111', fontSize: 9, marginTop: 4 }}>Cheque / reference: {[receipt.bank, receipt.ref_no, receipt.ref_date ? formatDate(receipt.ref_date) : ''].filter(Boolean).join(' / ') || '—'}</Text>
       </View>
+      {receipt.future > 0 && <View style={{ padding: 7, borderBottomWidth: 1, borderColor: '#222' }}><Text style={{ color: '#111', fontSize: 9 }}>Future amount is reduced from the next month's due.</Text></View>}
       {receipt.balance_after != null && <View style={{ padding: 7, borderBottomWidth: 1, borderColor: '#222' }}>{row('Balance outstanding after payment', rupees(receipt.balance_after))}</View>}
       {!!receipt.notes && <View style={{ padding: 7, borderBottomWidth: 1, borderColor: '#222' }}><Text style={{ color: '#111', fontSize: 9 }}>Note: {receipt.notes}</Text></View>}
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 22, padding: 7 }}>

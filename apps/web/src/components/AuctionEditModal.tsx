@@ -35,6 +35,10 @@ export default function AuctionEditModal({ auction, group, onSaved, onCancel }: 
     .eq('group_id', group.id)
     .order('month_label')), [group.id, auction.month_label])
 
+  const advances = useAsync(() => fetchAll(() => supabase.from('payment_allocations')
+    .select('id,amount,receipts!inner(membership_id,month_label,status,receipt_no,receipt_date,memberships!inner(group_id))')
+    .eq('allocation_type', 'ADVANCE').eq('receipts.status', 'ACTIVE').eq('receipts.memberships.group_id', group.id)), [group.id])
+
   useEffect(() => {
     if (auctionBids.data) {
       setBids(Object.fromEntries(auctionBids.data.map((bid: any) => [bid.membership_id, String(toRupees(bid.bid_amount))])))
@@ -118,6 +122,20 @@ export default function AuctionEditModal({ auction, group, onSaved, onCancel }: 
         }
       }
     }
+    // Advance credit kept on receipts pays the months after the receipt's month.
+    if (termsChanged) {
+      const ticketAdvances = (advances.data ?? []).filter((row: any) => row.receipts.membership_id === ticket.id)
+        .sort((a: any, b: any) => a.receipts.receipt_date.localeCompare(b.receipts.receipt_date) || a.receipts.receipt_no - b.receipts.receipt_no)
+      for (const advance of ticketAdvances) {
+        let available = Number(advance.amount)
+        for (const target of rows) {
+          if (target.month <= (advance.receipts.month_label ?? '')) continue
+          const applied = Math.min(available, Math.max(target.net - target.paid - target.appliedTo, 0))
+          target.appliedTo += applied
+          available -= applied
+        }
+      }
+    }
     const current = rows.find(row => row.month === auction.month_label)
     return {
       ticketNo: ticket.ticket_no,
@@ -133,7 +151,7 @@ export default function AuctionEditModal({ auction, group, onSaved, onCancel }: 
       credit: rows.reduce((sum, row) => sum + Math.max(row.paid - row.net - row.appliedFrom, 0), 0),
     }
   })
-  const previewReady = tickets.data && installments.data &&
+  const previewReady = tickets.data && installments.data && advances.data &&
     previewRows.length === tickets.data.length &&
     tickets.data.every((ticket: any) => installmentByMembership.get(ticket.id))
   const valid = tickets.data && auctionBids.data && previewReady && discount >= 0 && discount <= group.chit_value &&
@@ -183,7 +201,7 @@ export default function AuctionEditModal({ auction, group, onSaved, onCancel }: 
       <div className="form">
         <p className="muted small">Month: {auction.month_label}. Saving recalculates every ticket's installment from the corrected dividend, including paid installments, and the auction can be corrected again at any time. Receipts and payment allocations remain unchanged; any amount paid above the revised installment becomes credit for that ticket's later unpaid months, and credit moved by an earlier correction is recalculated.</p>
         {(tickets.error || auctionBids.error) && <ErrorMessage>{tickets.error || auctionBids.error}</ErrorMessage>}
-        {installments.error && <ErrorMessage>{installments.error}</ErrorMessage>}
+        {(installments.error || advances.error) && <ErrorMessage>{installments.error || advances.error}</ErrorMessage>}
         <Loading show={tickets.loading || auctionBids.loading || installments.loading} />
         {tickets.data && auctionBids.data && <>
           <div className="grid">

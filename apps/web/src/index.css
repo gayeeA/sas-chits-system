@@ -97,6 +97,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--navy);background:#fbfafd}
 .mode-picker button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
 .mode-totals{display:flex;gap:6px 18px;flex-wrap:wrap;margin-bottom:10px;font-size:14px}
 .quote{padding:10px 12px;margin:10px 0;background:#faf8ef;border-left:4px solid var(--gold);border-radius:6px;font-size:14px}.quote>div{margin-top:3px}
+.calc{max-width:460px;margin-top:6px}.calc td{padding:4px 0;white-space:normal;border-bottom:0}.calc .calc-total td{font-weight:700;border-top:1px solid var(--gold)}
 
 /* Auctions & payouts */
 .bid-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-bottom:12px}
@@ -164,7 +165,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--navy);background:#fbfafd}
 @media print{
   .topbar,.sidebar,.quickbar,.scrim,.no-print,.filters,.page-actions,.report-picker,.tabs,.alloc-screen,.modal-head button{display:none!important}
   body{background:#fff}main{margin:0;padding:0}.card{border:0;padding:0}
-  body:has(.modal) main{display:none}.modal{position:static;background:none;padding:0;overflow:visible}.modal-box{max-width:none;padding:0}
+  body:has(.modal) main,body:has(>.modal) #root{display:none}.modal{position:static;background:none;padding:0;overflow:visible}.modal-box{max-width:none;padding:0}
   .print-only{display:block}th,td{padding:4px 6px;font-size:12px}
   .prize-report{page:prizeReport}.prize-report .table-wrap{overflow:visible}
   .prize-report .card{break-inside:avoid}.prize-report-table th,.prize-report-table td{padding:3px;font-size:8px}

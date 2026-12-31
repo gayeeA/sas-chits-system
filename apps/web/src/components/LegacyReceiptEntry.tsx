@@ -3,6 +3,8 @@ import { supabase } from '../supabase'
 import { PAYMENT_MODES, todayISO, toPaise } from '../chit'
 import { errorText, fetchAll, must, useAsync } from '../lib/data'
 import { ErrorMessage, Field, TextArea } from './DataControls'
+import AdjustmentFields from './AdjustmentFields'
+import { adjustmentAmounts, adjustmentProblem, adjustmentRpcArgs } from '../lib/adjustments'
 import { readReceiptImage, receiptSuggestions } from '../lib/receiptOcr'
 
 type Ticket = {
@@ -28,11 +30,6 @@ export default function LegacyReceiptEntry({ onDone }: { onDone: (receiptId: str
     date: todayISO(),
     mode: 'Cash',
     month: '',
-    futureArrears: '',
-    futureInterest: '',
-    futurePenalty: '',
-    bpAdjustment: '',
-    agentCommissionAdjustment: '',
   })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -61,17 +58,8 @@ export default function LegacyReceiptEntry({ onDone }: { onDone: (receiptId: str
       setError('Select a member and instalment month, then enter date and amount.')
       return
     }
-    const adjustments = [
-      toPaise(form.futureArrears || 0),
-      toPaise(form.futureInterest || 0),
-      toPaise(form.futurePenalty || 0),
-      toPaise(form.bpAdjustment || 0),
-      toPaise(form.agentCommissionAdjustment || 0),
-    ]
-    if (adjustments.some(v => v < 0)) {
-      setError('Adjustment amounts cannot be negative.')
-      return
-    }
+    const problem = adjustmentProblem(toPaise(form.amount), adjustmentAmounts(form))
+    if (problem) { setError(problem); return }
     setBusy(true)
     setError('')
     let id: string
@@ -90,11 +78,7 @@ export default function LegacyReceiptEntry({ onDone }: { onDone: (receiptId: str
         p_paper_receipt_no: form.paperNo?.trim() || null,
         p_paper_book: form.paperBook?.trim() || null,
         p_source_file: null,
-        p_future_arrears: adjustments[0],
-        p_future_interest: adjustments[1],
-        p_future_penalty: adjustments[2],
-        p_bp_adjustment: adjustments[3],
-        p_agent_commission_adjustment: adjustments[4],
+        ...adjustmentRpcArgs(form),
       }))
     } catch (e) {
       setError(errorText(e))
@@ -153,8 +137,7 @@ export default function LegacyReceiptEntry({ onDone }: { onDone: (receiptId: str
       </button>
     </div>
     <p>
-      Enter a receipt already written in the paper book. Its original number and adjustments are saved as audit details;
-      the payment amount alone is applied through the member ledger.
+      Enter a receipt already written in the paper book. Adjustments are taken out of the amount received and the rest pays the member's instalments.
     </p>
     {!ticket ? <>
       <label>Find member / ticket
@@ -182,11 +165,7 @@ export default function LegacyReceiptEntry({ onDone }: { onDone: (receiptId: str
         <Field label="Amount received (₹) *" name="amount" values={form} setValues={setForm} type="number" required min={0.01} step="0.01" />
         <Field label="Original paper receipt number" name="paperNo" values={form} setValues={setForm} />
         <Field label="Receipt book / series" name="paperBook" values={form} setValues={setForm} placeholder="e.g. Book 2" />
-        <Field label="Future arrears (₹)" name="futureArrears" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-        <Field label="Future interest (₹)" name="futureInterest" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-        <Field label="Future penalty (₹)" name="futurePenalty" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-        <Field label="BP adjustment (₹)" name="bpAdjustment" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-        <Field label="Agent commission adjustment (₹)" name="agentCommissionAdjustment" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
+        <AdjustmentFields values={form} setValues={setForm} />
         <label><span>Payment method</span>
           <select value={form.mode} onChange={e => setForm({ ...form, mode: e.target.value })}>
             {PAYMENT_MODES.map(m => <option key={m}>{m}</option>)}

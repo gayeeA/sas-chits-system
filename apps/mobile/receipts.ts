@@ -13,13 +13,17 @@ export const RECEIPT_SELECT = '*, memberships(ticket_no, customers(name,phone,me
 export function receiptAdjustmentParts(receipt: any): string[] {
   const legacy = receipt?.legacy_receipt_sources?.[0]
   const items: Array<[string, number]> = [
-    ['Future arrears', Number(receipt?.future_arrears ?? legacy?.future_arrears ?? 0) || 0],
-    ['Future interest', Number(receipt?.future_interest ?? legacy?.future_interest ?? 0) || 0],
-    ['Future penalty', Number(receipt?.future_penalty ?? legacy?.future_penalty ?? 0) || 0],
+    ['Future', Number(receipt?.future_adjustment ?? 0) || 0],
+    ['Arrears', Number(receipt?.future_arrears ?? legacy?.future_arrears ?? 0) || 0],
+    ['Interest', Number(receipt?.future_interest ?? legacy?.future_interest ?? 0) || 0],
+    ['Penalty', Number(receipt?.future_penalty ?? legacy?.future_penalty ?? 0) || 0],
     ['BP adj.', Number(receipt?.bp_adjustment ?? legacy?.bp_adjustment ?? 0) || 0],
-    ['Agent commission adj.', Number(receipt?.agent_commission_adjustment ?? legacy?.agent_commission_adjustment ?? 0) || 0],
+    ['Agent commission', Number(receipt?.agent_commission_adjustment ?? legacy?.agent_commission_adjustment ?? 0) || 0],
+    [receipt?.others_description ? `Others (${receipt.others_description})` : 'Others', Number(receipt?.others_adjustment ?? 0) || 0],
   ]
-  return items.filter(([, value]) => value > 0).map(([label, value]) => `${label} ${rupees(value)}`)
+  const parts = items.filter(([, value]) => value > 0).map(([label, value]) => `${label} ${rupees(value)}`)
+  // Receipts from before migration 030 only noted their adjustments.
+  return parts.length && !receipt?.adjustments_applied ? ['Note only', ...parts] : parts
 }
 export const receiptImageSavedLocation = () => Platform.OS === 'android' ? 'your selected folder (usually Downloads)' : 'Photos'
 

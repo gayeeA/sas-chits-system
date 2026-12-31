@@ -5,6 +5,7 @@ import { supabase, supabaseErrorMessage } from '../supabase'
 import { PAYMENT_MODES, todayISO, toPaise, rupees } from '../chit'
 import { ScreenProps, MemberDue } from '../navigation'
 import { styles as st } from '../styles'
+import { ADJUSTMENT_FIELDS, adjustmentArgs, adjustmentProblem } from '../adjustments'
 
 export default function LegacyReceiptScreen({ navigation }: ScreenProps<'LegacyReceipt'>) {
   const [allowed, setAllowed] = useState(false)
@@ -50,14 +51,8 @@ export default function LegacyReceiptScreen({ navigation }: ScreenProps<'LegacyR
   }
   const save = async () => {
     if (!selected || !form.month || !form.date || toPaise(form.amount) <= 0) { setError('Choose a member and instalment month, then enter the receipt date and amount.'); return }
-    const adjustments = [
-      toPaise(form.futureArrears || 0),
-      toPaise(form.futureInterest || 0),
-      toPaise(form.futurePenalty || 0),
-      toPaise(form.bpAdjustment || 0),
-      toPaise(form.agentCommissionAdjustment || 0),
-    ]
-    if (adjustments.some(v => v < 0)) { setError('Adjustment amounts cannot be negative.'); return }
+    const problem = adjustmentProblem(toPaise(form.amount), form)
+    if (problem) { setError(problem); return }
     setBusy(true); setError('')
     const { data: receiptId, error: saveError } = await supabase.rpc('record_legacy_payment', {
       p_membership_id: selected.membership_id, p_month_label: form.month, p_amount: toPaise(form.amount),
@@ -65,11 +60,7 @@ export default function LegacyReceiptScreen({ navigation }: ScreenProps<'LegacyR
       p_received_by: form.receivedBy || null, p_notes: form.notes || null,
       p_paper_receipt_no: form.paperNo || null, p_paper_book: form.paperBook || null,
       p_source_file: null,
-      p_future_arrears: adjustments[0],
-      p_future_interest: adjustments[1],
-      p_future_penalty: adjustments[2],
-      p_bp_adjustment: adjustments[3],
-      p_agent_commission_adjustment: adjustments[4],
+      ...adjustmentArgs(form),
     })
     if (saveError) { setBusy(false); setError(supabaseErrorMessage(saveError.message)); return }
     if (photo && selected) {
@@ -97,7 +88,7 @@ export default function LegacyReceiptScreen({ navigation }: ScreenProps<'LegacyR
         <Text style={st.bt}>{busy ? 'Saving…' : 'Save'}</Text>
       </TouchableOpacity>
     </View>
-    <Text style={st.hint}>Records the original paper details and adjustments. Only the payment amount is applied to the shared member ledger.</Text>
+    <Text style={st.hint}>Adjustments are taken out of the amount received; the rest pays the member's instalments.</Text>
     {!!error && <Text accessibilityRole="alert" style={{ color: '#820F10', marginVertical: 8 }}>{error}</Text>}
     {!allowed ? null : !selected ? <>
       <TextInput style={st.in} placeholder="Search member, ID, phone, group or ticket" placeholderTextColor="#858585" value={query} onChangeText={setQuery} />
@@ -109,9 +100,8 @@ export default function LegacyReceiptScreen({ navigation }: ScreenProps<'LegacyR
       <Text style={st.lb}>Instalment month *</Text><View style={[st.row, { justifyContent: 'flex-start', flexWrap: 'wrap' }]}>{months.map(month => <TouchableOpacity key={month} style={[st.smallBtn, { marginBottom: 6 }, form.month === month && { backgroundColor: '#2B1A6B' }]} onPress={() => setForm({ ...form, month })}><Text style={form.month === month ? { color: '#fff' } : {}}>{month}</Text></TouchableOpacity>)}</View>
       {field('Paper receipt date (YYYY-MM-DD) *', 'date')}{field('Amount received (₹) *', 'amount', true)}
       {field('Original paper receipt number', 'paperNo')}{field('Receipt book / series', 'paperBook')}
-      {field('Future arrears (₹)', 'futureArrears', true)}{field('Future interest (₹)', 'futureInterest', true)}
-      {field('Future penalty (₹)', 'futurePenalty', true)}
-      {field('BP adjustment (₹)', 'bpAdjustment', true)}{field('Agent commission adjustment (₹)', 'agentCommissionAdjustment', true)}
+      {ADJUSTMENT_FIELDS.map(([label, name]) => field(label, name, true))}
+      {Number(form.othersAdjustment) > 0 && field('What is “Others” for?', 'othersDescription')}
       <Text style={st.lb}>Payment method</Text><View style={[st.row, { justifyContent: 'flex-start', flexWrap: 'wrap' }]}>{PAYMENT_MODES.map(mode => <TouchableOpacity key={mode} style={[st.smallBtn, { marginBottom: 6 }, form.mode === mode && { backgroundColor: '#2B1A6B' }]} onPress={() => setForm({ ...form, mode })}><Text style={form.mode === mode ? { color: '#fff' } : {}}>{mode}</Text></TouchableOpacity>)}</View>
       {form.mode !== 'Cash' && <>{field('Bank / UPI app', 'bank')}{field('Cheque / transaction reference', 'reference')}</>}
       {field('Collected by', 'receivedBy')}{field('Notes', 'notes', false)}

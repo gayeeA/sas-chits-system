@@ -7,12 +7,14 @@ import { receiptImageSavedLocation, RECEIPT_SELECT, saveReceiptImageToDevice, sh
 import { ScreenProps } from '../navigation'
 import { styles as st } from '../styles'
 import { enqueuePayment, isConnectionError, newRequestId, PendingPayment, syncPendingPayments } from '../offlinePayments'
+import { ADJUSTMENT_FIELDS, adjustmentAmounts, adjustmentArgs, adjustmentProblem, paymentLines, splitPayment } from '../adjustments'
 import ReceiptShareCard from '../ReceiptShareCard'
 
 export default function CollectScreen({ navigation, route }: ScreenProps<'Collect'>) {
   const { due } = route.params
   const [form, setForm] = useState<any>({ amount: '', mode: 'Cash' })
   const [quote, setQuote] = useState<any>(null)
+  const [months, setMonths] = useState<any[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [savedReceipt, setSavedReceipt] = useState<any>(null)
   const [showAdjustments, setShowAdjustments] = useState(false)
@@ -27,7 +29,23 @@ export default function CollectScreen({ navigation, route }: ScreenProps<'Collec
       if (error) Alert.alert('Could not load payment preview', supabaseErrorMessage(error.message))
       else setQuote(Array.isArray(data) ? data[0] : data)
     })
+    supabase.from('installment_status').select('month_label,balance,due_date').eq('membership_id', due.membership_id)
+      .then(({ data }) => { if (data) setMonths(data) })
   }, [due.membership_id, due.current_month])
+
+  // Without a connection the dues already on screen are used.
+  const adjustments = adjustmentAmounts(form)
+  const adjustmentError = total > 0 ? adjustmentProblem(total, form) : ''
+  const adjustmentsEntered = Object.values(adjustments).some(value => value !== 0)
+  const balanceOf = (match: (row: any) => boolean) => (months ?? []).filter(match).reduce((sum, row) => sum + Number(row.balance), 0)
+  const split = total > 0 && due.current_month && !adjustmentError ? splitPayment({
+    amount: total, adjustments,
+    currentDue: months ? balanceOf(row => row.month_label === due.current_month) : Number(due.current_balance) || 0,
+    oldDue: months ? balanceOf(row => row.month_label < due.current_month && row.due_date <= todayISO()) : Number(due.arrears) || 0,
+    laterDue: balanceOf(row => row.month_label > due.current_month && row.due_date <= todayISO()),
+    autoPenalty: Number(quote?.penalty_due) || 0,
+  }) : null
+  const lines = split && paymentLines(total, adjustments, split, monthName(due.current_month), form.othersDescription)
 
   const addAmount = (incrementRupees: number) => {
     const curr = Number(form.amount) || 0
@@ -36,15 +54,9 @@ export default function CollectScreen({ navigation, route }: ScreenProps<'Collec
 
   const save = async () => {
     if (busy) return
-    const adjustments = [
-      toPaise(form.futureArrears || 0),
-      toPaise(form.futureInterest || 0),
-      toPaise(form.futurePenalty || 0),
-      toPaise(form.bpAdjustment || 0),
-      toPaise(form.agentCommissionAdjustment || 0),
-    ]
-    if (adjustments.some(v => v < 0)) {
-      Alert.alert('Invalid adjustments', 'Adjustment amounts cannot be negative.')
+    const problem = adjustmentProblem(total, form)
+    if (problem) {
+      Alert.alert('Check adjustments', problem)
       return
     }
     setBusy(true)
@@ -52,11 +64,7 @@ export default function CollectScreen({ navigation, route }: ScreenProps<'Collec
       p_request_id: requestId, p_membership_id: due.membership_id, p_month_label: due.current_month,
       p_amount: total, p_mode: form.mode, p_bank: form.bank || null, p_ref_no: form.ref || null,
       p_ref_date: null, p_received_by: form.receivedBy || null, p_notes: form.notes || null, p_receipt_date: todayISO(),
-      p_future_arrears: adjustments[0],
-      p_future_interest: adjustments[1],
-      p_future_penalty: adjustments[2],
-      p_bp_adjustment: adjustments[3],
-      p_agent_commission_adjustment: adjustments[4],
+      ...adjustmentArgs(form),
     }
     const { data: receiptId, error } = await supabase.rpc('record_payment_idempotent', payment)
     if (error) {
@@ -127,6 +135,11 @@ export default function CollectScreen({ navigation, route }: ScreenProps<'Collec
       onChangeText={value => setForm({ ...form, [name]: value })} />
   </View>
 
+  const calcRow = (label: string, value: string, bold = false) => <View key={label} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 2 }}>
+    <Text style={[{ flexShrink: 1 }, bold && { fontWeight: '700' }]}>{label}</Text>
+    <Text style={bold && { fontWeight: '700' }}>{value}</Text>
+  </View>
+
   if (savedReceipt) {
     return <ScrollView style={st.page}>
       <View style={[st.card, { alignItems: 'center', paddingVertical: 24, borderTopWidth: 4, borderTopColor: '#11734b' }]}>
@@ -192,12 +205,6 @@ export default function CollectScreen({ navigation, route }: ScreenProps<'Collec
         <Text>+₹2,000</Text></TouchableOpacity>
     </View>
 
-    {quote && <View style={st.card}><Text style={st.name}>Account preview</Text>
-      <Text>Current due {rupees(quote.current_due)} · Arrears {rupees(quote.arrears_due)}</Text>
-      <Text>Upcoming instalments (not prepaid) {rupees(quote.future_due)} · Penalty {rupees(quote.penalty_due)}</Text>
-      <Text>Dividend allowed {rupees(quote.dividend_allowed)} · Forfeited {rupees(quote.dividend_forfeited)}</Text>
-      <Text>Apply oldest due instalments first; any excess after charges is kept as advance credit.</Text>
-    </View>}
     <View style={[st.row, { flexWrap: 'wrap' }]}>{PAYMENT_MODES.map(mode =>
       <TouchableOpacity key={mode} style={[st.chip, { minWidth: '45%' }, form.mode === mode && st.chipOn]} onPress={() => setForm({ ...form, mode })}>
         <Text style={form.mode === mode ? { color: '#fff' } : {}}>{mode}</Text>
@@ -208,11 +215,24 @@ export default function CollectScreen({ navigation, route }: ScreenProps<'Collec
       <Text>{showAdjustments ? 'Hide adjustments' : '+ Adjustments (optional)'}</Text>
     </TouchableOpacity>
     {showAdjustments && <View style={st.card}>
-      {field('Future arrears (₹)', 'futureArrears')}
-      {field('Future interest (₹)', 'futureInterest')}
-      {field('Future penalty (₹)', 'futurePenalty')}
-      {field('BP adjustment (₹)', 'bpAdjustment')}
-      {field('Agent commission adjustment (₹)', 'agentCommissionAdjustment')}
+      <Text style={st.hint}>Included in the amount received. These are taken out first; the rest pays the instalment.</Text>
+      {ADJUSTMENT_FIELDS.map(([label, name]) => field(label, name))}
+      {Number(form.othersAdjustment) > 0 && field('What is “Others” for?', 'othersDescription', false)}
+    </View>}
+    {(total > 0 || adjustmentsEntered) && <View style={st.card}>
+      <Text style={st.name}>Calculation before saving</Text>
+      {total <= 0 && <Text>Enter the amount received to see the calculation.</Text>}
+      {!!adjustmentError && <Text style={{ color: '#a3141a' }}>{adjustmentError}</Text>}
+      {split && lines && <>
+        {calcRow('Amount received', rupees(total))}
+        {lines.deductions.map(([label, value]) => calcRow(`− ${label}`, `− ${rupees(value)}`))}
+        {calcRow('Left for the instalments', rupees(lines.left), true)}
+        {lines.applied.map(([label, value]) => calcRow(`→ ${label}`, rupees(value)))}
+        {calcRow('Still pending after this payment', rupees(split.stillDue), true)}
+        {split.cash < total && calcRow('Taken from the bid prize (not cash)', rupees(total - split.cash))}
+        {split.cash < total && calcRow('Cash collected', rupees(split.cash))}
+        {split.future > 0 && <Text style={st.hint}>{rupees(split.future)} will reduce the next month's due.</Text>}
+      </>}
     </View>}
     {field('Notes (optional)', 'notes', false)}
     <Text style={st.name}>Total {rupees(total)}</Text>

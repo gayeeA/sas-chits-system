@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { monthName, PAYMENT_MODES, rupees, todayISO, toPaise, toRupees } from '../chit'
-import { errorText, must, RECEIPT_SELECT, receiptAdjustments } from '../lib/data'
+import { errorText, must, RECEIPT_SELECT, receiptAdjustmentParts } from '../lib/data'
+import { adjustmentAmounts, adjustmentFormValues, adjustmentProblem, adjustmentRpcArgs } from '../lib/adjustments'
 import { supabase } from '../supabase'
 import { ConfirmModal, Modal } from './ui'
 import { ErrorMessage, Field, TextArea } from './DataControls'
+import AdjustmentFields from './AdjustmentFields'
 
 export default function ReceiptEditModal({
   receipt,
@@ -15,7 +17,7 @@ export default function ReceiptEditModal({
   onCancel: () => void
 }) {
   const legacy = receipt.legacy_receipt_sources?.[0]
-  const adj = receiptAdjustments(receipt)
+  const wasNoteOnly = !receipt.adjustments_applied && receiptAdjustmentParts(receipt).length > 0
   const [months, setMonths] = useState<string[]>(receipt.month_label ? [receipt.month_label] : [])
   const [form, setForm] = useState<any>({
     month: receipt.month_label ?? '',
@@ -29,11 +31,7 @@ export default function ReceiptEditModal({
     notes: receipt.notes ?? '',
     paperNo: legacy?.paper_receipt_no ?? '',
     paperBook: legacy?.paper_book ?? '',
-    futureArrears: adj.future_arrears ? String(toRupees(adj.future_arrears)) : '',
-    futureInterest: adj.future_interest ? String(toRupees(adj.future_interest)) : '',
-    futurePenalty: adj.future_penalty ? String(toRupees(adj.future_penalty)) : '',
-    bpAdjustment: adj.bp_adjustment ? String(toRupees(adj.bp_adjustment)) : '',
-    agentCommissionAdjustment: adj.agent_commission_adjustment ? String(toRupees(adj.agent_commission_adjustment)) : '',
+    ...adjustmentFormValues(receipt),
     reason: '',
   })
   const [confirmSummary, setConfirmSummary] = useState('')
@@ -53,27 +51,23 @@ export default function ReceiptEditModal({
   }, [receipt.membership_id, receipt.month_label])
 
   const amountPaise = toPaise(form.amount)
-  const adjustments = [
-    toPaise(form.futureArrears || 0),
-    toPaise(form.futureInterest || 0),
-    toPaise(form.futurePenalty || 0),
-    toPaise(form.bpAdjustment || 0),
-    toPaise(form.agentCommissionAdjustment || 0),
-  ]
+  const adjustmentError = adjustmentProblem(amountPaise, adjustmentAmounts(form))
+  const fromPrize = amountPaise > 0 && adjustmentAmounts(form).bp === amountPaise
   const valid = Boolean(
     form.month &&
     form.date &&
     form.date <= todayISO() &&
     Number.isSafeInteger(amountPaise) &&
     amountPaise > 0 &&
-    adjustments.every(v => Number.isSafeInteger(v) && v >= 0) &&
+    !adjustmentError &&
+    (fromPrize || form.mode !== 'Bid Prize') &&
     form.reason.trim()
   )
 
   const reviewChanges = () => {
     setError('')
     if (!valid) {
-      setError('Check the amount, date, non-negative adjustments, and enter a reason for editing.')
+      setError('Check the amount, date, payment method and adjustments, and enter a reason for editing.')
       return
     }
     setConfirmSummary(
@@ -103,11 +97,7 @@ export default function ReceiptEditModal({
         p_notes: form.notes?.trim() || '',
         p_paper_receipt_no: form.paperNo?.trim() ?? '',
         p_paper_book: form.paperBook?.trim() ?? '',
-        p_future_arrears: adjustments[0],
-        p_future_interest: adjustments[1],
-        p_future_penalty: adjustments[2],
-        p_bp_adjustment: adjustments[3],
-        p_agent_commission_adjustment: adjustments[4],
+        ...adjustmentRpcArgs(form),
       })) as string
       const replacement = must(await supabase.from('receipts').select(RECEIPT_SELECT).eq('id', replacementId).single())
       setConfirmSummary('')
@@ -136,21 +126,20 @@ export default function ReceiptEditModal({
           <Field label="Amount received (₹) *" name="amount" values={form} setValues={setForm} type="number" required min={0.01} step="0.01" />
           <label><span>Payment method</span>
             <select value={form.mode} onChange={e => setForm({ ...form, mode: e.target.value })}>
+              {receipt.mode === 'Bid Prize' && <option>Bid Prize</option>}
               {PAYMENT_MODES.map(m => <option key={m}>{m}</option>)}
             </select>
           </label>
-          {form.mode !== 'Cash' && <Field label={form.mode === 'UPI' ? 'UPI app' : 'Bank'} name="bank" values={form} setValues={setForm} />}
-          {form.mode !== 'Cash' && <Field label={form.mode === 'Cheque' ? 'Cheque number' : 'Transaction / UTR reference'} name="reference" values={form} setValues={setForm} />}
+          {!['Cash', 'Bid Prize'].includes(form.mode) && <Field label={form.mode === 'UPI' ? 'UPI app' : 'Bank'} name="bank" values={form} setValues={setForm} />}
+          {!['Cash', 'Bid Prize'].includes(form.mode) && <Field label={form.mode === 'Cheque' ? 'Cheque number' : 'Transaction / UTR reference'} name="reference" values={form} setValues={setForm} />}
           {form.mode === 'Cheque' && <Field label="Cheque date" name="refDate" values={form} setValues={setForm} type="date" />}
           <Field label="Collected / received by" name="receivedBy" values={form} setValues={setForm} />
           <Field label="Paper receipt number" name="paperNo" values={form} setValues={setForm} placeholder="Optional" />
           <Field label="Receipt book / series" name="paperBook" values={form} setValues={setForm} placeholder="Optional" />
-          <Field label="Future arrears (₹)" name="futureArrears" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-          <Field label="Future interest (₹)" name="futureInterest" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-          <Field label="Future penalty (₹)" name="futurePenalty" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-          <Field label="BP adjustment (₹)" name="bpAdjustment" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
-          <Field label="Agent commission adjustment (₹)" name="agentCommissionAdjustment" values={form} setValues={setForm} type="number" min={0} step="0.01" placeholder="0" />
+          <AdjustmentFields values={form} setValues={setForm} />
         </div>
+        {wasNoteOnly && <p className="warn-text">On this old receipt the adjustments were only notes. If you save it now they will be taken out of the amount received; clear them if they should not be.</p>}
+        <ErrorMessage>{adjustmentError}</ErrorMessage>
         <TextArea label="Notes" name="notes" values={form} setValues={setForm} />
         <Field label="Reason for editing *" name="reason" values={form} setValues={setForm} required placeholder="e.g. Wrong amount or adjustment entered" />
         <div className="bar">

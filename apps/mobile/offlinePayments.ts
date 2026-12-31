@@ -18,6 +18,9 @@ export type PendingPayment = {
   p_future_penalty?: number
   p_bp_adjustment?: number
   p_agent_commission_adjustment?: number
+  p_future_adjustment?: number
+  p_others_adjustment?: number
+  p_others_description?: string
 }
 
 const INDEX = 'sas-pending-payment-ids'

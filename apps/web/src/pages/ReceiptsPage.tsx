@@ -37,7 +37,7 @@ export default function ReceiptsPage() {
   const rows = (data ?? []).filter(r => (showCancelled || r.status === 'ACTIVE') && (!q ||
     `${r.receipt_no} ${r.legacy_receipt_sources?.[0]?.paper_receipt_no ?? ''} ${r.legacy_receipt_sources?.[0]?.paper_book ?? ''} ${r.memberships?.customers?.name} ${r.memberships?.customers?.member_code} ${r.memberships?.chit_groups?.series} ${r.ref_no ?? ''}`.toLowerCase().includes(q)))
   const active = rows.filter(r => r.status === 'ACTIVE')
-  const total = active.reduce((s, r) => s + Number(r.total), 0)
+  const total = active.reduce((s, r) => s + Number(r.cash_total), 0)
 
   const cancel = async (receipt: any) => {
     const reason = window.prompt(`Cancel receipt ${receipt.receipt_no} (${rupees(receipt.total)})? The payment will be reversed from the member's account.\n\nEnter the reason:`)
@@ -90,12 +90,14 @@ export default function ReceiptsPage() {
         { label: 'Receipt No', value: r => r.receipt_no }, { label: 'Date', value: r => r.receipt_date },
         { label: 'Member ID', value: r => r.memberships?.customers?.member_code }, { label: 'Member', value: r => r.memberships?.customers?.name },
         { label: 'Group', value: r => r.memberships?.chit_groups?.series }, { label: 'Ticket', value: r => r.memberships?.ticket_no },
-        { label: 'Month', value: r => r.month_label }, { label: 'Amount (₹)', value: r => csvRupees(r.total) }, { label: 'Mode', value: r => r.mode },
+        { label: 'Month', value: r => r.month_label }, { label: 'Amount (₹)', value: r => csvRupees(r.total) }, { label: 'Cash received (₹)', value: r => csvRupees(r.cash_total) }, { label: 'Mode', value: r => r.mode },
         { label: 'Bank', value: r => r.bank }, { label: 'Reference', value: r => r.ref_no }, { label: 'Received by', value: r => r.received_by },
         { label: 'Paper receipt no', value: r => r.legacy_receipt_sources?.[0]?.paper_receipt_no }, { label: 'Receipt book', value: r => r.legacy_receipt_sources?.[0]?.paper_book },
-        { label: 'Future arrears (₹)', value: r => csvRupees(receiptAdjustments(r).future_arrears) },
-        { label: 'Future interest (₹)', value: r => csvRupees(receiptAdjustments(r).future_interest) },
-        { label: 'Future penalty (₹)', value: r => csvRupees(receiptAdjustments(r).future_penalty) },
+        { label: 'Arrears adjustment (₹)', value: r => csvRupees(receiptAdjustments(r).future_arrears) },
+        { label: 'Interest (₹)', value: r => csvRupees(receiptAdjustments(r).future_interest) },
+        { label: 'Penalty (₹)', value: r => csvRupees(receiptAdjustments(r).future_penalty) },
+        { label: 'Future (₹)', value: r => csvRupees(receiptAdjustments(r).future_adjustment) },
+        { label: 'Others (₹)', value: r => csvRupees(receiptAdjustments(r).others_adjustment) }, { label: 'Others for', value: r => r.others_description },
         { label: 'BP adjustment (₹)', value: r => csvRupees(receiptAdjustments(r).bp_adjustment) },
         { label: 'Agent commission adjustment (₹)', value: r => csvRupees(receiptAdjustments(r).agent_commission_adjustment) },
         { label: 'Status', value: r => r.status }, { label: 'Cancel reason', value: r => r.cancelled_reason },
@@ -103,13 +105,13 @@ export default function ReceiptsPage() {
     <div className="filters">
       <PeriodPicker from={from} to={to} onChange={p => { setFrom(p.from); setTo(p.to) }} />
       <select value={mode} onChange={e => setMode(e.target.value)} aria-label="Mode">
-        <option value="">All modes</option>{PAYMENT_MODES.map(m => <option key={m}>{m}</option>)}
+        <option value="">All modes</option>{[...PAYMENT_MODES, 'Bid Prize'].map(m => <option key={m}>{m}</option>)}
       </select>
       <input type="search" placeholder="Search receipt no, member, group, reference" value={search} onChange={e => setSearch(e.target.value)} />
       <label className="inline check"><input type="checkbox" checked={showCancelled} onChange={e => setShowCancelled(e.target.checked)} /> Show cancelled</label>
     </div>
     <p className="muted">{active.length} receipts · total <b>{rupees(total)}</b>
-      {PAYMENT_MODES.map(m => { const t = active.filter(r => r.mode === m).reduce((s, r) => s + Number(r.total), 0); return t ? ` · ${m} ${rupees(t)}` : '' })}</p>
+      {PAYMENT_MODES.map(m => { const t = active.filter(r => r.mode === m).reduce((s, r) => s + Number(r.cash_total), 0); return t ? ` · ${m} ${rupees(t)}` : '' })}</p>
     <ErrorMessage>{error || loadError}</ErrorMessage>
     <Loading show={loading && !data} />
     {data && (rows.length ? <section className="card"><div className="table-wrap"><table>

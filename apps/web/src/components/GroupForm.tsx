@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { supabase } from '../supabase'
-import { CHIT_RULES, groupEndMonth, monthName, rupees, toPaise, toRupees } from '../chit'
+import { CHIT_RULES, groupEndMonth, gstPct, monthName, rupees, toPaise, toRupees } from '../chit'
 import { errorText } from '../lib/data'
 import { ErrorMessage, Field, SelectField, TextArea } from './DataControls'
 
@@ -18,13 +18,14 @@ export default function GroupForm({ group, locked, onSaved, onCancel }: {
     name: group.name ?? '', series: group.series, chitValue: toRupees(group.chit_value), memberCount: group.months ?? '',
     months: group.months, gross: toRupees(group.gross_installment), startDate: group.start_date ?? '', auctionDay: group.auction_day ?? '',
     dueDay: group.due_day ?? '', commissionPct: group.commission_pct ?? '', status: group.status ?? 'ACTIVE', notes: group.notes ?? '',
+    gstPct: gstPct(group),
     sealingPeriodMonths: Number(config.sealing_period_months) || 0,
     prizedRule: config.prized_member_instalment === 'unset' ? '' : config.prized_member_instalment,
     graceDays: config.grace_days, penaltyMode: config.penalty_mode,
     penaltyValue: config.penalty_mode === 'per_day' ? toRupees(config.penalty_value) : config.penalty_value,
     forfeiture: config.forfeit_dividend_after_due ? 'yes' : 'no',
   } : {
-    status: 'ACTIVE', dueDay: 10, auctionDay: 5, commissionPct: 5, sealingPeriodMonths: 0, graceDays: 0, penaltyMode: 'none',
+    status: 'ACTIVE', dueDay: 10, auctionDay: 5, commissionPct: 5, gstPct: 18, sealingPeriodMonths: 0, graceDays: 0, penaltyMode: 'none',
     penaltyValue: 0, forfeiture: 'no', prizedRule: '', startDate: new Date().toISOString().slice(0, 8) + '01',
   })
   const [error, setError] = useState('')
@@ -42,6 +43,7 @@ export default function GroupForm({ group, locked, onSaved, onCancel }: {
 
   const valid = form.series?.trim() && Number(form.chitValue) > 0 && Number(form.months) > 0 && Number(form.gross) > 0 &&
     Number(form.months) > 0 && form.commissionPct !== '' && form.commissionPct != null &&
+    form.gstPct !== '' && Number(form.gstPct) >= 0 && Number(form.gstPct) <= 100 &&
     Number(form.sealingPeriodMonths) >= 0 && Number(form.sealingPeriodMonths) <= Number(form.months) &&
     Number(form.dueDay) >= 1 && Number(form.dueDay) <= 31 && form.prizedRule
   const end = groupEndMonth(form.startDate, Number(form.months) || 0)
@@ -67,6 +69,7 @@ export default function GroupForm({ group, locked, onSaved, onCancel }: {
         prized_member_instalment: form.prizedRule,
         commission_from: 'discount',
         sealing_period_months: Number(form.sealingPeriodMonths) || 0,
+        gst_pct: Number(form.gstPct),
       },
     }
     if (!locked) Object.assign(row, { chit_value: toPaise(form.chitValue), months: Number(form.months), gross_installment: toPaise(form.gross) })
@@ -110,6 +113,8 @@ export default function GroupForm({ group, locked, onSaved, onCancel }: {
     <h3>Rules for this group</h3>
     <div className="grid">
       <Field label="Foreman commission (%)" name="commissionPct" values={form} setValues={set} type="number" required />
+      <Field label="GST on commission (%)" name="gstPct" values={form} setValues={set} type="number" required min={0} max={100}
+        hint="Deducted from the bid prize at payout" />
       <label><span>Commission treatment</span><input value="Taken from the bid discount pool" readOnly /></label>
       <SelectField label="Prized member pays" name="prizedRule" values={form} setValues={set} required
         options={[['net', 'Net instalment (after dividend)'], ['full_gross', 'Full instalment (no dividend) in the month they lift']]} />

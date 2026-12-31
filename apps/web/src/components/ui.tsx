@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { formatDate, rupees, todayISO, whatsappLink, phoneDigits } from '../chit'
 import { Column } from '../lib/data'
@@ -36,12 +37,13 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-  return <div className="modal" role="dialog" aria-modal="true" aria-label={title} onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
+  // Printing hides <main> while a modal is open, so the modal must live outside it or it prints blank.
+  return createPortal(<div className="modal" role="dialog" aria-modal="true" aria-label={title} onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
     <div className={`modal-box ${wide ? 'wide' : ''}`}>
       <div className="modal-head"><h2>{title}</h2><button className="ghost" aria-label="Close" onClick={onClose}>✕</button></div>
       {children}
     </div>
-  </div>
+  </div>, document.body)
 }
 
 export function ConfirmModal({ title, message, confirmLabel, danger = false, busy = false, error, onConfirm, onCancel }: {

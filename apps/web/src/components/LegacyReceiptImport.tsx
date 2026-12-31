@@ -17,11 +17,14 @@ const FIELDS = [
   ['amount', 'Amount received (₹)', ['amount', 'amount received', 'paid', 'paid amount', 'received', 'collection', 'total']],
   ['receipt', 'Paper receipt number', ['receipt', 'receipt no', 'receipt number', 'bill no']],
   ['book', 'Receipt book / series', ['book', 'book no', 'receipt book', 'receipt series']],
-  ['future_arrears', 'Future arrears (₹)', ['future arrears', 'future arrears adj']],
-  ['future_interest', 'Future interest (₹)', ['future interest', 'future interest adj']],
-  ['future_penalty', 'Future penalty (₹)', ['future penalty', 'future penalty adj']],
+  ['future_adjustment', 'Future (₹)', ['future', 'future adj']],
+  ['future_arrears', 'Arrears (₹)', ['arrears', 'arrears adj', 'future arrears', 'future arrears adj']],
+  ['future_interest', 'Interest (₹)', ['interest', 'interest adj', 'future interest', 'future interest adj']],
+  ['future_penalty', 'Penalty (₹)', ['penalty', 'penalty adj', 'future penalty', 'future penalty adj']],
   ['bp_adjustment', 'BP adjustment (₹)', ['bp adjustment', 'bp adj', 'bp adjustment amount']],
   ['agent_commission_adjustment', 'Agent commission adjustment (₹)', ['agent commission adjustment', 'agent commission adj', 'commission adjustment', 'agent commision adjustment', 'agent commission adjustment amount']],
+  ['others_adjustment', 'Others (₹)', ['others', 'other', 'gst', 'others adj']],
+  ['others_description', 'Others for', ['others for', 'others description']],
   ['mode', 'Payment method', ['mode', 'payment mode', 'payment method']],
   ['bank', 'Bank / UPI app', ['bank', 'bank name', 'upi app']],
   ['reference', 'Transaction / cheque reference', ['reference', 'reference no', 'transaction id', 'cheque no', 'utr']],
@@ -42,7 +45,7 @@ const suggest = (headers: string[]): Mapping => {
   }
   return out
 }
-const TEMPLATE = [{ member_code: 'M0001', group: 'SL-01', ticket: 1, month: '2026-01', date: '05/01/2026', amount: 5000, receipt: '15100', book: 'Old Book 1', future_arrears: 0, future_interest: 0, future_penalty: 0, bp_adjustment: 0, agent_commission_adjustment: 0, mode: 'Cash', bank: '', reference: '', received_by: 'Collector name', notes: '' }]
+const TEMPLATE = [{ member_code: 'M0001', group: 'SL-01', ticket: 1, month: '2026-01', date: '05/01/2026', amount: 5000, receipt: '15100', book: 'Old Book 1', future_adjustment: 0, future_arrears: 0, future_interest: 0, future_penalty: 0, bp_adjustment: 0, agent_commission_adjustment: 0, others_adjustment: 0, others_description: '', mode: 'Cash', bank: '', reference: '', received_by: 'Collector name', notes: '' }]
 
 export default function LegacyReceiptImport({ onDone }: { onDone: () => void }) {
   const [file, setFile] = useState<{ name: string; headers: string[]; rows: Record<string, unknown>[] } | null>(null)
@@ -92,7 +95,7 @@ export default function LegacyReceiptImport({ onDone }: { onDone: () => void }) 
       const amountRupees = Number(amountRaw)
       if (!Number.isFinite(amountRupees) || amountRupees <= 0) errors.push('Amount must be a positive number in rupees')
       const adjustmentRupees = (
-        key: 'future_arrears' | 'future_interest' | 'future_penalty' | 'bp_adjustment' | 'agent_commission_adjustment',
+        key: 'future_adjustment' | 'others_adjustment' | 'future_arrears' | 'future_interest' | 'future_penalty' | 'bp_adjustment' | 'agent_commission_adjustment',
         label: string
       ) => {
         const rawValue = String(get(raw, key) ?? '').replace(/[₹,\s]/g, '')
@@ -100,11 +103,15 @@ export default function LegacyReceiptImport({ onDone }: { onDone: () => void }) 
         if (!Number.isFinite(value) || value < 0) errors.push(`${label} must be zero or a positive amount in rupees`)
         return Number.isFinite(value) && value >= 0 ? toPaise(value) : 0
       }
-      const futureArrears = adjustmentRupees('future_arrears', 'Future arrears')
-      const futureInterest = adjustmentRupees('future_interest', 'Future interest')
-      const futurePenalty = adjustmentRupees('future_penalty', 'Future penalty')
+      const futureArrears = adjustmentRupees('future_arrears', 'Arrears')
+      const futureInterest = adjustmentRupees('future_interest', 'Interest')
+      const futurePenalty = adjustmentRupees('future_penalty', 'Penalty')
       const bpAdjustment = adjustmentRupees('bp_adjustment', 'BP adjustment')
       const agentCommissionAdjustment = adjustmentRupees('agent_commission_adjustment', 'Agent commission adjustment')
+      const futureAdjustment = adjustmentRupees('future_adjustment', 'Future')
+      const othersAdjustment = adjustmentRupees('others_adjustment', 'Others')
+      if (Number.isFinite(amountRupees) && futureAdjustment + othersAdjustment + futureArrears + futureInterest + futurePenalty + bpAdjustment + agentCommissionAdjustment > toPaise(amountRupees))
+        errors.push('The adjustments add up to more than the amount received')
       const modeInput = String(get(raw, 'mode') ?? 'Cash').trim().toLowerCase()
       const mode = PAYMENT_MODES.find(m => m.toLowerCase() === modeInput) ?? (modeInput === 'bank' || modeInput === 'transfer' ? 'Bank Transfer' : modeInput === 'cheque' ? 'Cheque' : modeInput === 'upi' ? 'UPI' : 'Cash')
       if (modeInput && !PAYMENT_MODES.some(m => m.toLowerCase() === modeInput) && !['bank', 'transfer'].includes(modeInput)) warnings.push(`Payment mode “${modeInput}” will be saved as Cash; check this row`)
@@ -114,6 +121,8 @@ export default function LegacyReceiptImport({ onDone }: { onDone: () => void }) 
         paper_receipt_no: String(get(raw, 'receipt') ?? '').trim() || null,
         paper_book: String(get(raw, 'book') ?? '').trim() || null,
         future_arrears: futureArrears, future_interest: futureInterest, future_penalty: futurePenalty,
+        future_adjustment: futureAdjustment, others_adjustment: othersAdjustment,
+        others_description: othersAdjustment ? String(get(raw, 'others_description') ?? '').trim() || null : null,
         bp_adjustment: bpAdjustment, agent_commission_adjustment: agentCommissionAdjustment,
         bank: String(get(raw, 'bank') ?? '').trim() || null, ref_no: String(get(raw, 'reference') ?? '').trim() || null,
         received_by: String(get(raw, 'received_by') ?? '').trim() || null, notes: String(get(raw, 'notes') ?? '').trim() || null,
@@ -146,6 +155,8 @@ export default function LegacyReceiptImport({ onDone }: { onDone: () => void }) 
         p_future_arrears: row.data.future_arrears, p_future_interest: row.data.future_interest,
         p_future_penalty: row.data.future_penalty,
         p_bp_adjustment: row.data.bp_adjustment, p_agent_commission_adjustment: row.data.agent_commission_adjustment,
+        p_future_adjustment: row.data.future_adjustment, p_others_adjustment: row.data.others_adjustment,
+        p_others_description: row.data.others_description,
       })
       if (saveError) failed.push({ line: row.line, message: `Row ${row.line}${row.data.paper_receipt_no ? ` (receipt ${row.data.paper_receipt_no})` : ''}: ${errorText(saveError)}` })
       else saved++
@@ -159,7 +170,7 @@ export default function LegacyReceiptImport({ onDone }: { onDone: () => void }) 
   </div>
 
   return <div className="form">
-    {!file && <><p>Import old payment rows from Excel/CSV. The preview checks members, totals, and paper receipt adjustments first. Payments are recorded through the normal ledger rules; paper receipt numbers and adjustment amounts are kept as source details.</p>
+    {!file && <><p>Import old payment rows from Excel/CSV. The preview checks members, totals, and paper receipt adjustments first. Payments are recorded through the normal ledger rules; adjustments are taken out of the amount received and the rest pays the instalments.</p>
       <div className="bar"><button onClick={() => downloadXlsx('historical-payment-import-template', [{ name: 'Payments', rows: TEMPLATE, columns: FIELDS.map(([key, label]) => ({ label, value: (r: any) => r[key] ?? '' })) }])}>⬇ Download template</button>
         <label className="btn pri file-btn">Choose Excel / CSV file<input type="file" accept=".xlsx,.xls,.csv" onChange={e => choose(e.target.files?.[0])} /></label></div></>}
     <ErrorMessage>{error || tickets.error || installments.error}</ErrorMessage>

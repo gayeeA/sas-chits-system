@@ -11,6 +11,8 @@ export type GroupRuleConfig = {
   prized_member_instalment: 'unset' | 'full_gross' | 'net'
   /** Where the foreman commission comes from: the bid discount (reduces dividend) or the winner's payout. */
   commission_from?: 'discount' | 'payout'
+  /** GST percent on the foreman commission, deducted from the winner's prize. */
+  gst_pct?: number
 }
 
 export const CHIT_RULES: { defaultGroupConfig: GroupRuleConfig } = {
@@ -162,6 +164,10 @@ export function auctionCalc({ chitValue, discount, commissionPct, ticketCount, r
   }
 }
 
+/** GST percent charged on the commission; groups saved before this setting use 18%. */
+export const gstPct = (group: any) => Number(group?.rule_config?.gst_pct ?? 18)
+export const gstOnCommission = (commission: number, pct: number) => Math.round((commission * pct) / 100)
+
 // ---------- Contact helpers ----------
 export const phoneDigits = (phone?: string | null) => {
   const d = (phone || '').replace(/\D/g, '')
@@ -273,6 +279,9 @@ export const amountInWords = (p: number) => (w(Math.floor(p / 100)) || 'Zero') +
 const e = (s: any) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
 const dmy = (s?: string) => (s ? s.split('-').reverse().join('/') : '')
 
+/** Part of a receipt taken from the member's bid prize instead of collected as cash. */
+export const bidPrizePart = (r: any) => (r?.adjustments_applied ? Number(r.bp_adjustment) || 0 : 0)
+
 /** Receipt row shape: receipts.* + memberships(ticket_no, customers(name,member_code), chit_groups(series)) */
 export function receiptHtml(r: any, logo: string): string {
   const cell = (x: number) => (x ? `<td class=n>${Math.floor(x / 100).toLocaleString('en-IN')}</td><td class=n>${String(x % 100).padStart(2, '0')}</td>` : '<td class=n></td><td class=n></td>')
@@ -291,10 +300,12 @@ ${r.status === 'CANCELLED' ? '<div class=wm>CANCELLED</div>' : ''}
 <div class=r><div>Received with thanks from Sri/Smt. <b>${e(r.memberships?.customers?.name)}</b></div>
 <div style="flex:0 0 auto">Member ID: <b>${e(r.memberships?.customers?.member_code) || '-'}</b> · Ticket: <b>${e(r.memberships?.ticket_no) || '-'}</b></div></div>
 <table>${row('Current', r.cur, `<td rowspan=6 style="width:30%;vertical-align:top">Instalment No. / Month<br><b>${e(r.month_label)}</b></td>`)}
-${row('Arrears', r.arrears)}${row('Future', r.future)}${row('Interest / Penalty', r.penalty)}${row('Others', r.others)}${row('<b>Total</b>', r.total)}</table>
+${row('Arrears', r.arrears)}${row('Future', r.future)}${row('Interest / Penalty', r.penalty)}${row(r.others_description ? `Others (${e(r.others_description)})` : 'Others', r.others)}${row('<b>Total</b>', r.total)}</table>
 <div class=r><div>In words: <b>${amountInWords(r.total)}</b></div></div>
 <div class=r><div>Dividends — Allowed: <b>${r.dividend_allowed ? rupees(r.dividend_allowed) : '-'}</b><br>Forfeited: <b>${r.dividend_forfeited ? rupees(r.dividend_forfeited) : '-'}</b></div>
 <div>Cheque / reference particulars:<br><b>${e(chq) || '-'}</b></div></div>
+${bidPrizePart(r) ? `<div class=r><div>Paid from bid prize (not cash): <b>${rupees(bidPrizePart(r))}</b></div></div>` : ''}
+${r.future ? '<div class=r><div>Future amount is reduced from the next month\'s due.</div></div>' : ''}
 ${r.balance_after != null ? `<div class=r><div>Balance outstanding after this payment: <b>${rupees(r.balance_after)}</b></div></div>` : ''}
 ${r.notes ? `<div class=r><div>Note: ${e(r.notes)}</div></div>` : ''}
 <div style="display:flex;justify-content:space-between;margin-top:34px"><div>Receiving Clerk<br><b>${e(r.received_by)}</b></div>
